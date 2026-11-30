@@ -10,7 +10,7 @@ import android.graphics.drawable.Drawable;
 
 /** Native line icons drawn at the same optical size across the chat controls. */
 final class UiIcon extends Drawable {
-    enum Shape { SESSIONS, MORE, TERMINAL, SEND, DOT }
+    enum Shape { SESSIONS, MORE, TERMINAL, SEND, DOT, CHEVRON_DOWN }
 
     private final Shape shape;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -35,6 +35,10 @@ final class UiIcon extends Drawable {
             path.lineTo(17, 11);
             path.moveTo(12, 6);
             path.lineTo(12, 18);
+        } else if (shape == Shape.CHEVRON_DOWN) {
+            path.moveTo(6.5f, 9.5f);
+            path.lineTo(12, 15);
+            path.lineTo(17.5f, 9.5f);
         }
     }
 

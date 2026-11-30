@@ -14,6 +14,7 @@ final class AppPalette {
     final boolean day;
     final int canvasStart, canvasEnd, text, muted, hint, accent, onAccent;
     final int border, softBorder, statusSurface, buttonSurface;
+    final int headerButtonSurface, headerButtonBorder;
     final int inputSurface, focusedSurface, cardSurface, selectedSurface, selectedMuted;
     final int dialogStart, dialogEnd, sidebarSurface, indicatorOutline;
     final int ripple, highlight, error, errorSurface, errorBorder;
@@ -32,6 +33,8 @@ final class AppPalette {
         softBorder = day ? 0x252e214b : 0x32b4a6d5;
         statusSurface = day ? 0xffefedf5 : 0xff201e2a;
         buttonSurface = day ? 0xfff0edf7 : 0xff262331;
+        headerButtonSurface = day ? 0xffece4f8 : 0xff352a47;
+        headerButtonBorder = day ? 0xff88749f : 0xff82739b;
         inputSurface = day ? 0xffffffff : 0xff1c1a24;
         focusedSurface = day ? 0xfff8f5fd : 0xff242030;
         cardSurface = day ? 0xffffffff : 0xff211f2a;

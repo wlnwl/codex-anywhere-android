@@ -4,7 +4,7 @@
 
 此版本在 MIT 许可的 Codex Anywhere 上游项目基础上增加了原生 Android 客户端，以及 Android 和网页端的 Codex 账号管理。下文的上游网页端和中继文档对应 v0.4.5。[查看上游项目](https://github.com/gaotong132/codex-anywhere)
 
-[下载 Android APK v0.6.10](https://github.com/wlnwl/codex-anywhere-android/releases/download/android-v0.6.10/CodexAnywhere-0.6.10.apk) · [发布说明](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.6.10) · [安卓版配置与构建](mobile-android/README.md)
+[下载 Android APK v0.6.11](https://github.com/wlnwl/codex-anywhere-android/releases/download/android-v0.6.11/CodexAnywhere-0.6.11.apk) · [发布说明](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.6.11) · [安卓版配置与构建](mobile-android/README.md)
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](docs/release-0.4.5.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
 
@@ -39,7 +39,7 @@ Codex Anywhere 专注个人使用场景，会话保存在执行节点上；不�
 
 账号管理需要使用本仓库的连接器，以及支持账号和设备码接口的 Codex 版本。
 
-GitHub 上的 0.6.10 APK 与自托管站下载的 0.6.10 签名一致。GitHub 上的 0.6.3 等旧版使用另一套签名。如果之前安装了不同签名的版本，Android 会拒绝直接覆盖。遇到这种情况，卸载旧版后安装公开版，再配对一次。卸载会清除 App 的本地设置和配对状态。
+0.6.11 APK 与 GitHub 和自托管站发布的 0.6.10 APK 使用相同的签名密钥。GitHub 上的 0.6.3 等旧版使用另一套签名。如果之前安装了不同签名的版本，Android 会拒绝直接覆盖。遇到这种情况，卸载旧版后安装公开版，再配对一次。卸载会清除 App 的本地设置和配对状态。
 
 ## 功能与亮点
 

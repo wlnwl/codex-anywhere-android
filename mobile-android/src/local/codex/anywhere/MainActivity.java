@@ -68,41 +68,46 @@ public class MainActivity extends Activity {
    canvas.addView(root, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL));
    setContentView(canvas);
 
+   appTitle = text("", 20);
+   appTitle.setTextIsSelectable(false);
+   appTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+   appTitle.setPadding(dp(4), dp(4), dp(4), 0);
+   appTitle.setSingleLine();
+   appTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+   if (Build.VERSION.SDK_INT >= 28) appTitle.setAccessibilityHeading(true);
+   root.addView(appTitle, new LinearLayout.LayoutParams(-1, -2));
+   updateConversationHeader();
+
    LinearLayout bar = new LinearLayout(this);
    bar.setGravity(Gravity.CENTER_VERTICAL);
    sessionsButton = iconButton("会话", this::openSessions);
    bar.addView(sessionsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
-   LinearLayout heading = new LinearLayout(this);
-   heading.setOrientation(LinearLayout.VERTICAL);
-   heading.setPadding(dp(12), dp(4), dp(12), 0);
-   appTitle = text("", 18);
-   appTitle.setTextIsSelectable(false);
-   appTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-   appTitle.setPadding(0, 0, 0, 0);
-   appTitle.setSingleLine();
-   appTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-   if (Build.VERSION.SDK_INT >= 28) appTitle.setAccessibilityHeading(true);
-   heading.addView(appTitle, new LinearLayout.LayoutParams(-1, -2));
-   deviceButton = button(selectedDeviceId.isEmpty() ? "选择电脑 ▾"
-       : prefs.getString("deviceName:" + selectedDeviceId, "选择电脑") + " ▾", this::devices);
-   deviceButton.setPadding(0, 0, 0, 0);
-   deviceButton.setCompoundDrawablePadding(dp(7));
+   deviceButton = button(selectedDeviceId.isEmpty() ? "选择电脑"
+       : prefs.getString("deviceName:" + selectedDeviceId, "选择电脑"), this::devices);
+   deviceButton.setTextSize(14);
+   deviceButton.setPadding(dp(12), dp(6), dp(12), dp(6));
+   deviceButton.setCompoundDrawablePadding(dp(8));
    deviceButton.setSingleLine();
    deviceButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
    deviceButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-   heading.addView(deviceButton, new LinearLayout.LayoutParams(-1, -2));
-   bar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+   LinearLayout.LayoutParams deviceLayout = new LinearLayout.LayoutParams(0, -2, 1f);
+   deviceLayout.setMarginStart(dp(8));
+   deviceLayout.setMarginEnd(dp(8));
+   bar.addView(deviceButton, deviceLayout);
+
    moreButton = iconButton("更多操作", this::openActions);
    bar.addView(moreButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
-   root.addView(bar);
-   updateConversationHeader();
+   LinearLayout.LayoutParams barLayout = new LinearLayout.LayoutParams(-1, -2);
+   barLayout.topMargin = dp(8);
+   root.addView(bar, barLayout);
 
    status = text("请连接服务器并选择电脑", 13);
    status.setTextIsSelectable(false);
    status.setPadding(dp(10), dp(7), dp(10), dp(7));
    status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
    LinearLayout.LayoutParams statusLayout = new LinearLayout.LayoutParams(-1, -2);
+   statusLayout.topMargin = dp(8);
    statusLayout.bottomMargin = dp(4);
    root.addView(status, statusLayout);
 
@@ -240,9 +245,13 @@ public class MainActivity extends Activity {
  }
 
  private void setIcon(Button view, UiIcon.Shape shape, int color, int size) {
+   view.setCompoundDrawablesRelative(icon(shape, color, size), null, null, null);
+ }
+
+ private UiIcon icon(UiIcon.Shape shape, int color, int size) {
    UiIcon icon = new UiIcon(shape, color);
    icon.setBounds(0, 0, dp(size), dp(size));
-   view.setCompoundDrawablesRelative(icon, null, null, null);
+   return icon;
  }
 
  private void setSendPressFeedback() {
@@ -278,18 +287,30 @@ public class MainActivity extends Activity {
  private void updateDeviceIndicator() {
    String state = ready ? "电脑已连接" : selectingDevice || connectionBusy ? "正在连接"
        : relayAuthenticated ? "中继已连接" : "未连接";
-   String label = deviceButton.getText().toString().replace(" ▾", "");
+   String label = deviceButton.getText().toString();
    String description = label + "，" + state;
    if (description.equals(displayedDeviceState)) return;
    displayedDeviceState = description;
-   setIcon(deviceButton, UiIcon.Shape.DOT, ready ? palette.online
-       : selectingDevice || connectionBusy || relayAuthenticated ? palette.connecting : palette.hint, 9);
+   int dotColor = ready ? palette.online
+       : selectingDevice || connectionBusy || relayAuthenticated ? palette.connecting : palette.hint;
+   deviceButton.setCompoundDrawablesRelative(icon(UiIcon.Shape.DOT, dotColor, 9), null,
+       icon(UiIcon.Shape.CHEVRON_DOWN, palette.accent, 20), null);
    deviceButton.setContentDescription(description);
  }
 
  private android.graphics.drawable.RippleDrawable buttonSurface(int color, int radius) {
    return new android.graphics.drawable.RippleDrawable(
        android.content.res.ColorStateList.valueOf(palette.ripple), surface(color, radius), null);
+ }
+
+ private void styleHeaderButton(Button view, boolean primary) {
+   android.graphics.drawable.GradientDrawable fill = surface(
+       primary ? palette.accent : palette.headerButtonSurface, 12);
+   fill.setStroke(dp(1), primary ? palette.accent : palette.headerButtonBorder);
+   int rippleColor = primary ? (palette.onAccent & 0x00ffffff) | 0x26000000 : palette.ripple;
+   view.setBackgroundTintList(null);
+   view.setBackground(new android.graphics.drawable.RippleDrawable(
+       android.content.res.ColorStateList.valueOf(rippleColor), fill, null));
  }
 
  private void applyPalette(AppPalette choice) {
@@ -305,15 +326,14 @@ public class MainActivity extends Activity {
    statusBackground.setStroke(0, android.graphics.Color.TRANSPARENT);
    status.setBackground(statusBackground);
    approvalStatus.setTextColor(choice.accent);
-   styleButton(sessionsButton);
-   setIcon(sessionsButton, UiIcon.Shape.SESSIONS, choice.text, 24);
-   deviceButton.setTextColor(choice.muted);
-   deviceButton.setBackground(new android.graphics.drawable.RippleDrawable(
-       android.content.res.ColorStateList.valueOf(choice.ripple), null, surface(android.graphics.Color.WHITE, 12)));
+   styleHeaderButton(sessionsButton, true);
+   setIcon(sessionsButton, UiIcon.Shape.SESSIONS, choice.onAccent, 24);
+   styleHeaderButton(deviceButton, false);
+   deviceButton.setTextColor(choice.text);
    displayedDeviceState = "";
    updateDeviceIndicator();
-   styleButton(moreButton);
-   setIcon(moreButton, UiIcon.Shape.MORE, choice.text, 24);
+   styleHeaderButton(moreButton, false);
+   setIcon(moreButton, UiIcon.Shape.MORE, choice.accent, 24);
    styleComposer();
    draft.setTextColor(choice.text);
    draft.setHintTextColor(choice.hint);
@@ -724,7 +744,7 @@ public class MainActivity extends Activity {
      phoneShell.disconnect(ready);
      prefs.edit().putString(draftKey(),draft.getText().toString()).apply();
      accounts.close();models.select("",false);sends.disconnect(selectedDeviceId);generation++;cancelHistoryPoll();historyRequestId="";historyDirty=false;
-     selectedDeviceId=id;selectingDevice=true;deviceButton.setText(label+" ▾");
+     selectedDeviceId=id;selectingDevice=true;deviceButton.setText(label);
      prefs.edit().putString("selectedDevice",selectedDeviceId).putString("deviceName:"+selectedDeviceId,label).apply();
      historyMessages=new ArrayList<>();historySignature="";historyLoaded=false;streamText="";streamTurnId="";
      sessionCatalog=new JSONArray();permissionConfig=null;ready=false;thread=prefs.getString("thread:"+selectedDeviceId,"");conversationTitle=prefs.getString("title:"+selectedDeviceId,"");
