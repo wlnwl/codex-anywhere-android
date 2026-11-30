@@ -27,9 +27,16 @@ public class MainActivity extends Activity {
  final Runnable historyPoll=()->{historyPollAt=0;readHistory(false);};
  JSONObject permissionConfig;Map<String,String> requestThreads=new HashMap<>();JSONArray sessionCatalog=new JSONArray();Dialog sessionDrawer;LinearLayout sessionRows;Button deviceButton;String scannedPair="";DialogUi popupUi;DialogUi.Sheet connectionDialog;String selectedDeviceId="", connectionServerDraft="", connectionPairDraft="";String pendingPairCredential=null;boolean connectionBusy=false, engineLoaded=false, connectAfterLoad=true;Runnable completeConnection;int connectionAttempt=0;WebView engine; LinearLayout root,body;TextView status;EditText draft;String server,thread="";boolean ready=false;int generation=0;long lastRefresh=0;Map<String,String> pending=new HashMap<>();android.content.SharedPreferences prefs;
  private AppPalette palette;
+ private EditText sessionSearch;
+ private ScrollView sessionList;
+ private Button sessionRefresh;
  private TextView appTitle;
- private Button connectionButton;
- private LinearLayout mainTools;
+ private Button sessionsButton, moreButton;
+ private LinearLayout composer;
+ private FrameLayout canvas;
+ private Button welcomeAction;
+ private DialogUi.Sheet actionsSheet;
+ private String displayedDeviceState = "";
 
  @Override public void onCreate(Bundle b) {
    super.onCreate(b);
@@ -47,55 +54,57 @@ public class MainActivity extends Activity {
    conversationTitle = prefs.getString("title:" + selectedDeviceId, "");
    server=prefs.getString("server","https://youzi6336395.xyz:8443/");
 
-   root = new LinearLayout(this);
+   canvas = new FrameLayout(this);
+   root = new LinearLayout(this) {
+     @Override protected void onMeasure(int widthSpec, int heightSpec) {
+       int width = Math.min(MeasureSpec.getSize(widthSpec), dp(640));
+       super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightSpec);
+     }
+   };
    root.setOrientation(LinearLayout.VERTICAL);
-   root.setPadding(dp(18), dp(12), dp(18), dp(12));
-   setContentView(root);
+   root.setPadding(dp(14), dp(6), dp(14), dp(10));
+   root.setClipChildren(false);
+   root.setFocusableInTouchMode(true);
+   canvas.addView(root, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL));
+   setContentView(canvas);
 
    LinearLayout bar = new LinearLayout(this);
    bar.setGravity(Gravity.CENTER_VERTICAL);
-   appTitle = text("Codex", 19);
+   sessionsButton = iconButton("会话", this::openSessions);
+   bar.addView(sessionsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+   LinearLayout heading = new LinearLayout(this);
+   heading.setOrientation(LinearLayout.VERTICAL);
+   heading.setPadding(dp(12), dp(4), dp(12), 0);
+   appTitle = text("", 18);
    appTitle.setTextIsSelectable(false);
-   appTitle.setPadding(dp(6), dp(12), dp(8), dp(12));
-   bar.addView(appTitle, new LinearLayout.LayoutParams(-2, dp(64)));
-   deviceButton = button(selectedDeviceId.isEmpty() ? "选择设备 ▾"
-       : prefs.getString("deviceName:" + selectedDeviceId, "选择设备") + " ▾", this::devices);
+   appTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+   appTitle.setPadding(0, 0, 0, 0);
+   appTitle.setSingleLine();
+   appTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+   if (Build.VERSION.SDK_INT >= 28) appTitle.setAccessibilityHeading(true);
+   heading.addView(appTitle, new LinearLayout.LayoutParams(-1, -2));
+   deviceButton = button(selectedDeviceId.isEmpty() ? "选择电脑 ▾"
+       : prefs.getString("deviceName:" + selectedDeviceId, "选择电脑") + " ▾", this::devices);
+   deviceButton.setPadding(0, 0, 0, 0);
+   deviceButton.setCompoundDrawablePadding(dp(7));
    deviceButton.setSingleLine();
    deviceButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
-   deviceButton.setMinWidth(0);
-   LinearLayout.LayoutParams deviceLayout = (LinearLayout.LayoutParams) deviceButton.getLayoutParams();
-   deviceLayout.width = 0;
-   deviceLayout.weight = 1f;
-   bar.addView(deviceButton);
-   connectionButton = button("连接", this::connection);
-   bar.addView(connectionButton);
-   ThemeSwitch themeSwitch = new ThemeSwitch(this, palette.day, day -> {
-     AppPalette choice = day ? AppPalette.DAY : AppPalette.NIGHT;
-     choice.save(this);
-     applyPalette(choice);
-   });
-   bar.addView(themeSwitch, new LinearLayout.LayoutParams(dp(76), dp(48)));
+   deviceButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+   heading.addView(deviceButton, new LinearLayout.LayoutParams(-1, -2));
+   bar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+   moreButton = iconButton("更多操作", this::openActions);
+   bar.addView(moreButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
    root.addView(bar);
+   updateConversationHeader();
 
    status = text("请连接服务器并选择电脑", 13);
-   root.addView(status);
-   mainTools = new LinearLayout(this);
-   addTool(mainTools, "☰ 会话", this::openSessions);
-   addTool(mainTools, "权限", this::readPermissions);
-   addTool(mainTools, "账号", () -> {
-     if (ready) accounts.open();
-     else notice("请先连接电脑");
-   });
-   addTool(mainTools, "刷新", this::refresh);
-   addTool(mainTools, "通知", this::notificationSettings);
-   addTool(mainTools, "停止", () -> {
-     if (!thread.isEmpty()) {
-       try { call("turn.stop", new JSONObject().put("threadId", thread)); }
-       catch (JSONException ignored) {}
-     }
-   });
-   mainTools.setPadding(0, dp(12), 0, dp(12));
-   root.addView(mainTools);
+   status.setTextIsSelectable(false);
+   status.setPadding(dp(10), dp(7), dp(10), dp(7));
+   status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+   LinearLayout.LayoutParams statusLayout = new LinearLayout.LayoutParams(-1, -2);
+   statusLayout.bottomMargin = dp(4);
+   root.addView(status, statusLayout);
 
    approvalStatus=text("",13);
    approvalStatus.setPadding(dp(8),0,dp(8),dp(8));
@@ -103,34 +112,78 @@ public class MainActivity extends Activity {
    root.addView(approvalStatus);
 
    historyScroll = new ScrollView(this);
+   historyScroll.setClipToPadding(false);
+   historyScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
    body = new LinearLayout(this);
    body.setOrientation(LinearLayout.VERTICAL);
    historyScroll.addView(body);
-   body.setContentDescription("会话消息区域");
+   historyScroll.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+     int oldHeight = oldBottom - oldTop;
+     if (oldHeight > bottom - top && body.getHeight() - historyScroll.getScrollY() - oldHeight < dp(100)) {
+       historyScroll.scrollTo(0, Math.max(0, body.getHeight() - historyScroll.getHeight()));
+     }
+   });
    root.addView(historyScroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
+   composer = new LinearLayout(this);
+   composer.setOrientation(LinearLayout.VERTICAL);
+   composer.setPadding(dp(8), dp(4), dp(8), dp(8));
+   composer.setElevation(dp(2));
    LinearLayout composerTools = new LinearLayout(this);
-   composerTools.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+   composerTools.setGravity(Gravity.CENTER_VERTICAL);
    modelButton = button("模型与思考强度 ▾", () -> models.open());
    modelButton.setSingleLine();
    modelButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
-   composerTools.addView(modelButton, new LinearLayout.LayoutParams(0, dp(48), 1));
+   modelButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+   modelButton.setPadding(dp(10), dp(4), dp(10), dp(4));
+   composerTools.addView(modelButton, new LinearLayout.LayoutParams(0, -2, 1f));
    models = new ModelUi(popupUi, this::call, modelButton);
    phoneShell = new LocalShellUi(this, popupUi, (action, payload) -> ready ? call(action, payload) : null);
-   shellButton = button("手机 Shell", phoneShell::open);
-   composerTools.addView(shellButton, new LinearLayout.LayoutParams(-2, dp(48)));
-   root.addView(composerTools);
+   shellButton = iconButton("手机 Shell", phoneShell::open);
+   LinearLayout.LayoutParams shellLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
+   shellLayout.setMarginStart(dp(6));
+   composerTools.addView(shellButton, shellLayout);
+
    draft = new EditText(this);
-   draft.setHint("写下你的想法…");
-   draft.setMinLines(2);
-   draft.setTextSize(15);
-   draft.setPadding(dp(16), dp(12), dp(16), dp(12));
-   root.addView(draft);
-   sendButton = button("发送指令  ↗", this::submit);
-   root.addView(sendButton, new LinearLayout.LayoutParams(-1, dp(56)));
-   body.addView(text("随时继续你的工作", 25));
-   body.addView(text("连接电脑，查看会话与跟进任务", 14));
+   draft.setHint("输入消息…");
+   draft.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+       | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+       | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+   draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+   draft.setMinLines(1);
+   draft.setMaxLines(5);
+   draft.setMinHeight(dp(48));
+   draft.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+   draft.setTextSize(16);
+   draft.setPadding(dp(8), dp(8), dp(8), dp(8));
+   draft.setBackground(null);
+   draft.setText(prefs.getString(draftKey(), ""));
+   composer.addView(draft, new LinearLayout.LayoutParams(-1, -2));
+   sendButton = iconButton("发送消息", this::submit);
+   sendButton.setEnabled(android.text.TextUtils.getTrimmedLength(draft.getText()) != 0);
+   setSendPressFeedback();
+   draft.setOnFocusChangeListener((view, focused) -> styleComposer());
+   draft.addTextChangedListener(new android.text.TextWatcher() {
+     @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+     @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+       boolean enabled = android.text.TextUtils.getTrimmedLength(text) != 0;
+       if (enabled == sendButton.isEnabled()) return;
+       sendButton.setEnabled(enabled);
+       styleSendButton();
+     }
+     @Override public void afterTextChanged(android.text.Editable text) {}
+   });
+   LinearLayout.LayoutParams sendLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
+   sendLayout.setMarginStart(dp(6));
+   composerTools.addView(sendButton, sendLayout);
+   composer.addView(composerTools, new LinearLayout.LayoutParams(-1, -2));
+   LinearLayout.LayoutParams composerLayout = new LinearLayout.LayoutParams(-1, -2);
+   composerLayout.topMargin = dp(4);
+   root.addView(composer, composerLayout);
    applyPalette(palette);
+   if (thread.isEmpty()) showNoConversation();
+   else showHistoryPlaceholder("等待连接电脑", "连接后将读取最近打开的会话。");
+   root.requestFocus();
 
  engine=new WebView(this);engine.getSettings().setJavaScriptEnabled(true);engine.getSettings().setAllowFileAccess(false);engine.getSettings().setAllowContentAccess(false);engine.addJavascriptInterface(new Bridge(),"Native");engine.setWebViewClient(new WebViewClient(){public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){String path=r.getUrl().getPath();if(path==null||!path.startsWith("/__native/"))return new WebResourceResponse("text/plain","UTF-8",403,"Forbidden",null,new ByteArrayInputStream(new byte[0]));try{return new WebResourceResponse(path.endsWith(".js")?"application/javascript":"text/html","UTF-8",getAssets().open(path.endsWith(".js")?"protocol.js":"engine.html"));}catch(Exception e){return null;}}public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}public void onPageFinished(WebView w,String u){engineLoaded=true;js("setForeground("+foreground+")");if(!connectAfterLoad)return;connectAfterLoad=false;String pair=pendingPairCredential;pendingPairCredential=null;if(pair==null)pair=getIntent().getStringExtra("pairing");getIntent().removeExtra("pairing");js("connect("+JSONObject.quote(server)+","+JSONObject.quote(pair==null?"":pair)+")");}});engine.loadUrl(server.replaceAll("/+$","")+"/__native/engine.html");}
  int dp(int value) {
@@ -175,43 +228,154 @@ public class MainActivity extends Activity {
 
  private void styleButton(Button view) {
    view.setTextColor(palette.text);
-   view.setBackground(surface(palette.buttonSurface, 14));
+   view.setBackground(buttonSurface(palette.buttonSurface, 14));
+ }
+
+ private Button iconButton(String label, Runnable action) {
+   Button view = button("", action);
+   view.setContentDescription(label);
+   view.setTooltipText(label);
+   view.setPadding(dp(12), 0, dp(12), 0);
+   return view;
+ }
+
+ private void setIcon(Button view, UiIcon.Shape shape, int color, int size) {
+   UiIcon icon = new UiIcon(shape, color);
+   icon.setBounds(0, 0, dp(size), dp(size));
+   view.setCompoundDrawablesRelative(icon, null, null, null);
+ }
+
+ private void setSendPressFeedback() {
+   if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+   android.animation.StateListAnimator feedback = new android.animation.StateListAnimator();
+   feedback.addState(new int[]{android.R.attr.state_pressed, android.R.attr.state_enabled}, sendScale(.97f));
+   feedback.addState(new int[]{}, sendScale(1f));
+   sendButton.setStateListAnimator(feedback);
+ }
+
+ private android.animation.ObjectAnimator sendScale(float scale) {
+   android.animation.ObjectAnimator motion = android.animation.ObjectAnimator.ofPropertyValuesHolder(sendButton,
+       android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, scale),
+       android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, scale));
+   motion.setDuration(120);
+   motion.setInterpolator(new android.view.animation.PathInterpolator(.23f, 1f, .32f, 1f));
+   return motion;
+ }
+
+ private void styleSendButton() {
+   boolean enabled = sendButton.isEnabled();
+   sendButton.setBackground(buttonSurface(enabled ? palette.accent : palette.buttonSurface, 24));
+   setIcon(sendButton, UiIcon.Shape.SEND, enabled ? palette.onAccent : palette.hint, 24);
+ }
+
+ private void styleComposer() {
+   boolean focused = draft.hasFocus();
+   android.graphics.drawable.GradientDrawable shape = surface(palette.cardSurface, 22);
+   if (focused) shape.setStroke(dp(1), palette.accent);
+   composer.setBackground(shape);
+ }
+
+ private void updateDeviceIndicator() {
+   String state = ready ? "电脑已连接" : selectingDevice || connectionBusy ? "正在连接"
+       : relayAuthenticated ? "中继已连接" : "未连接";
+   String label = deviceButton.getText().toString().replace(" ▾", "");
+   String description = label + "，" + state;
+   if (description.equals(displayedDeviceState)) return;
+   displayedDeviceState = description;
+   setIcon(deviceButton, UiIcon.Shape.DOT, ready ? palette.online
+       : selectingDevice || connectionBusy || relayAuthenticated ? palette.connecting : palette.hint, 9);
+   deviceButton.setContentDescription(description);
+ }
+
+ private android.graphics.drawable.RippleDrawable buttonSurface(int color, int radius) {
+   return new android.graphics.drawable.RippleDrawable(
+       android.content.res.ColorStateList.valueOf(palette.ripple), surface(color, radius), null);
  }
 
  private void applyPalette(AppPalette choice) {
    palette = choice;
    popupUi.setPalette(choice);
-   root.setBackground(new android.graphics.drawable.GradientDrawable(
+   canvas.setBackground(new android.graphics.drawable.GradientDrawable(
        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
        new int[]{choice.canvasStart, choice.canvasEnd}));
    choice.applySystemBars(getWindow());
    colorHistory(appTitle);
    status.setTextColor(choice.muted);
-   status.setBackground(surface(choice.statusSurface, 14));
+   android.graphics.drawable.GradientDrawable statusBackground = surface(choice.statusSurface, 10);
+   statusBackground.setStroke(0, android.graphics.Color.TRANSPARENT);
+   status.setBackground(statusBackground);
    approvalStatus.setTextColor(choice.accent);
-   styleButton(deviceButton);
-   styleButton(connectionButton);
-   for (int i = 0; i < mainTools.getChildCount(); i++) {
-     styleButton((Button) mainTools.getChildAt(i));
-   }
+   styleButton(sessionsButton);
+   setIcon(sessionsButton, UiIcon.Shape.SESSIONS, choice.text, 24);
+   deviceButton.setTextColor(choice.muted);
+   deviceButton.setBackground(new android.graphics.drawable.RippleDrawable(
+       android.content.res.ColorStateList.valueOf(choice.ripple), null, surface(android.graphics.Color.WHITE, 12)));
+   displayedDeviceState = "";
+   updateDeviceIndicator();
+   styleButton(moreButton);
+   setIcon(moreButton, UiIcon.Shape.MORE, choice.text, 24);
+   styleComposer();
    draft.setTextColor(choice.text);
    draft.setHintTextColor(choice.hint);
    draft.setHighlightColor(choice.highlight);
-   draft.setBackground(surface(choice.inputSurface, 18));
    if (Build.VERSION.SDK_INT >= 29) {
      android.graphics.drawable.GradientDrawable cursor = new android.graphics.drawable.GradientDrawable();
      cursor.setColor(choice.accent);
      cursor.setSize(dp(2), dp(24));
      draft.setTextCursorDrawable(cursor);
    }
-   sendButton.setBackground(surface(choice.accent, 16));
-   sendButton.setTextColor(choice.onAccent);
+   styleSendButton();
    styleButton(modelButton);
    styleButton(shellButton);
+   setIcon(shellButton, UiIcon.Shape.TERMINAL, choice.muted, 24);
    colorHistory(body);
+   if (welcomeAction != null) styleWelcomeAction();
  }
 
- private enum HistoryTone { USER_CARD, ASSISTANT_CARD, MUTED, ACCENT, ERROR }
+ private void openActions() {
+   DialogUi.Sheet sheet = popupUi.create("", "更多操作", "");
+   actionsSheet = sheet;
+   sheet.dialog.setOnDismissListener(dialog -> { if (actionsSheet == sheet) actionsSheet = null; });
+   addActionRow(sheet, "连接", this::connection, "刷新", this::refresh);
+   addActionRow(sheet, "权限", this::readPermissions, "账号", () -> {
+     if (ready) accounts.open();
+     else notice("请先连接电脑");
+   });
+   addActionRow(sheet, "通知", this::notificationSettings, "停止任务", this::stopTurn);
+
+   LinearLayout appearance = new LinearLayout(this);
+   appearance.setGravity(Gravity.CENTER_VERTICAL);
+   appearance.addView(popupUi.label("外观"), new LinearLayout.LayoutParams(0, -2, 1f));
+   ThemeSwitch themeSwitch = new ThemeSwitch(this, palette.day, day -> {
+     AppPalette choice = day ? AppPalette.DAY : AppPalette.NIGHT;
+     choice.save(this);
+     applyPalette(choice);
+     sheet.dismiss();
+   });
+   appearance.addView(themeSwitch, new LinearLayout.LayoutParams(dp(76), dp(48)));
+   appearance.setPadding(dp(12), dp(4), dp(6), 0);
+   sheet.content.addView(appearance, new LinearLayout.LayoutParams(-1, -2));
+   sheet.show();
+ }
+
+ private void addActionRow(DialogUi.Sheet sheet, String first, Runnable firstAction,
+     String second, Runnable secondAction) {
+   LinearLayout row = new LinearLayout(this);
+   addTool(row, first, () -> { sheet.dismiss(); firstAction.run(); });
+   addTool(row, second, () -> { sheet.dismiss(); secondAction.run(); });
+   sheet.content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+ }
+
+ private void stopTurn() {
+   if (thread.isEmpty()) {
+     notice("请先选择会话");
+     return;
+   }
+   try { call("turn.stop", new JSONObject().put("threadId", thread)); }
+   catch (JSONException ignored) {}
+ }
+
+ private enum HistoryTone { USER_CARD, MUTED, ACCENT, ERROR }
 
  private void colorHistory(View view) {
    Object tone = view.getTag();
@@ -222,10 +386,12 @@ public class MainActivity extends Activity {
          : tone == HistoryTone.ERROR ? palette.error : palette.text;
      label.setTextColor(color);
      label.setHighlightColor(palette.highlight);
+     label.setLinkTextColor(palette.accent);
    }
-   if (tone == HistoryTone.USER_CARD || tone == HistoryTone.ASSISTANT_CARD) {
-     view.setBackground(surface(tone == HistoryTone.USER_CARD
-         ? palette.selectedSurface : palette.cardSurface, 16));
+   if (tone == HistoryTone.USER_CARD) {
+     android.graphics.drawable.GradientDrawable bubble = surface(palette.selectedSurface, 18);
+     bubble.setStroke(0, android.graphics.Color.TRANSPARENT);
+     view.setBackground(bubble);
    }
    if (view instanceof ViewGroup) {
      ViewGroup container = (ViewGroup) view;
@@ -234,7 +400,11 @@ public class MainActivity extends Activity {
  }
 
  void js(String code){engine.evaluateJavascript(code,null);}
- void notice(String s){if(!s.contentEquals(status.getText()))status.setText(s);}
+ void notice(String s){
+   if(!s.contentEquals(status.getText()))status.setText(s);
+   updateDeviceIndicator();
+   updateWelcomeAction();
+ }
  JSONArray inventory=new JSONArray();
 
  class Bridge {@JavascriptInterface public String identity(){return prefs.getString("identity","");}@JavascriptInterface public void saveIdentity(String s){prefs.edit().putString("identity",s).apply();}@JavascriptInterface public void emit(String s){runOnUiThread(()->event(s));}}
@@ -383,6 +553,7 @@ public class MainActivity extends Activity {
        boolean changed=!signature.equals(historySignature);
        historyMessages=rows;historySignature=signature;historyLoaded=true;
        conversationTitle=document.optString("title",conversationTitle);
+       updateConversationHeader();
        reconcileOutgoing();
        if(!streamText.isEmpty())for(ConversationHistory.Message row:rows)
          if("assistant".equals(row.kind)&&row.text.contains(streamText)){streamText="";streamTurnId="";break;}
@@ -467,6 +638,7 @@ public class MainActivity extends Activity {
  void invalidateDeviceConnection() {
    showApprovalStatus(false);
    ready=false;selectingDevice=false;generation++;
+   if(sessionRefresh!=null)renderSessionRows(true);
    phoneShell.disconnect(false);
    if(accounts!=null)accounts.close();
    models.select("",false);
@@ -556,7 +728,9 @@ public class MainActivity extends Activity {
      prefs.edit().putString("selectedDevice",selectedDeviceId).putString("deviceName:"+selectedDeviceId,label).apply();
      historyMessages=new ArrayList<>();historySignature="";historyLoaded=false;streamText="";streamTurnId="";
      sessionCatalog=new JSONArray();permissionConfig=null;ready=false;thread=prefs.getString("thread:"+selectedDeviceId,"");conversationTitle=prefs.getString("title:"+selectedDeviceId,"");
-     draft.setText(prefs.getString(draftKey(),""));body.removeAllViews();pending.clear();requestThreads.clear();requestDevices.clear();requestGenerations.clear();
+     draft.setText(prefs.getString(draftKey(),""));pending.clear();requestThreads.clear();requestDevices.clear();requestGenerations.clear();
+     if(thread.isEmpty())showNoConversation();
+     else showHistoryPlaceholder("等待连接电脑", "连接后将读取这台电脑上最近打开的会话。");
      notice("正在连接 "+label+"…");
      js("selectDevice("+JSONObject.quote(id)+")");
  }
@@ -652,9 +826,236 @@ public class MainActivity extends Activity {
    if(notifications.onPermissionResult(request,results))updateNotificationWatch();
  }
 
- void showSessions(JSONArray sessions){sessionCatalog=sessions==null?new JSONArray():sessions;if(sessionDrawer!=null&&sessionDrawer.isShowing())filterSessions("");}
- void openSessions(){sessionDrawer=new Dialog(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(16),dp(20),dp(16),dp(16));panel.setBackgroundColor(palette.sidebarSurface);LinearLayout heading=new LinearLayout(this);TextView label=text("工作会话",23);heading.addView(label,new LinearLayout.LayoutParams(0,-2,1));heading.addView(button("关闭",()->sessionDrawer.dismiss()));panel.addView(heading);EditText search=new EditText(this);search.setSingleLine(true);search.setTextColor(palette.text);search.setHintTextColor(palette.hint);search.setHighlightColor(palette.highlight);search.setBackgroundTintList(android.content.res.ColorStateList.valueOf(palette.border));search.setHint("搜索会话");panel.addView(search);ScrollView list=new ScrollView(this);sessionRows=new LinearLayout(this);sessionRows.setOrientation(1);list.addView(sessionRows);panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));panel.addView(button("刷新列表",()->call("sessions.list",new JSONObject())));search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence v,int st,int c,int after){}public void onTextChanged(CharSequence v,int st,int before,int count){filterSessions(v.toString());}public void afterTextChanged(android.text.Editable e){}});sessionDrawer.setContentView(panel);Window w=sessionDrawer.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setGravity(Gravity.LEFT|Gravity.TOP);w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);WindowManager.LayoutParams attrs=w.getAttributes();attrs.dimAmount=.55f;w.setAttributes(attrs);}sessionDrawer.show();if(w!=null)w.setLayout((int)(getResources().getDisplayMetrics().widthPixels*.86),-1);filterSessions("");if(ready)call("sessions.list",new JSONObject());}
- void filterSessions(String query){if(sessionRows==null)return;sessionRows.removeAllViews();String q=query.toLowerCase(java.util.Locale.ROOT);int count=0;for(int i=0;i<sessionCatalog.length();i++){JSONObject item=sessionCatalog.optJSONObject(i);if(item==null)continue;String name=item.optString("name",item.optString("title",item.optString("id")));if(!name.toLowerCase(java.util.Locale.ROOT).contains(q))continue;count++;Button row=button(name,()->{openConversation(item);sessionDrawer.dismiss();});row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);row.setMaxLines(2);if(item.optString("id").equals(thread))row.setBackground(surface(palette.selectedSurface,14));sessionRows.addView(row,new LinearLayout.LayoutParams(-1,-2));}if(count==0)sessionRows.addView(text(ready?"暂无匹配会话":"连接电脑后显示会话",14));}
+ void showSessions(JSONArray sessions) {
+   sessionCatalog = sessions == null ? new JSONArray() : sessions;
+   if (sessionDrawer != null && sessionDrawer.isShowing()) renderSessionRows(true);
+ }
+
+ void openSessions() {
+   if (sessionDrawer != null && sessionDrawer.isShowing()) return;
+   Dialog drawer = new Dialog(this);
+   sessionDrawer = drawer;
+   drawer.requestWindowFeature(Window.FEATURE_NO_TITLE);
+   drawer.setCanceledOnTouchOutside(true);
+
+   LinearLayout panel = new LinearLayout(this);
+   panel.setOrientation(LinearLayout.VERTICAL);
+   panel.setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
+   boolean rtl = getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+   int corner = dp(20);
+   android.graphics.drawable.GradientDrawable panelSurface = surface(palette.sidebarSurface, 0);
+   panelSurface.setCornerRadii(rtl
+       ? new float[]{corner, corner, 0, 0, 0, 0, corner, corner}
+       : new float[]{0, 0, corner, corner, corner, corner, 0, 0});
+   panel.setBackground(panelSurface);
+   panel.setFocusableInTouchMode(true);
+
+   LinearLayout heading = new LinearLayout(this);
+   heading.setGravity(Gravity.CENTER_VERTICAL);
+   TextView label = text("会话", 22);
+   label.setPadding(0, 0, dp(8), 0);
+   label.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+   label.setTextIsSelectable(false);
+   if (Build.VERSION.SDK_INT >= 28) label.setAccessibilityHeading(true);
+   heading.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+   sessionRefresh = button("刷新", () -> {
+     if (ready) call("sessions.list", new JSONObject());
+     else renderSessionRows(true);
+   });
+   sessionRefresh.setContentDescription("刷新会话列表");
+   LinearLayout.LayoutParams refreshLayout = new LinearLayout.LayoutParams(-2, -2);
+   refreshLayout.setMarginEnd(dp(6));
+   heading.addView(sessionRefresh, refreshLayout);
+   Button close = button("×", drawer::dismiss);
+   close.setTextSize(23);
+   close.setPadding(0, 0, 0, 0);
+   close.setContentDescription("关闭会话列表");
+   heading.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+   LinearLayout.LayoutParams headingLayout = new LinearLayout.LayoutParams(-1, -2);
+   headingLayout.bottomMargin = dp(10);
+   panel.addView(heading, headingLayout);
+
+   FrameLayout searchRow = new FrameLayout(this);
+   EditText search = popupUi.field("搜索会话", "", false);
+   sessionSearch = search;
+   search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+   search.setSingleLine(true);
+   search.setPaddingRelative(dp(14), dp(11), dp(48), dp(11));
+   searchRow.addView(search, new FrameLayout.LayoutParams(-1, -2));
+   Button clearSearch = button("×", () -> {
+     search.requestFocus();
+     search.setText("");
+   });
+   clearSearch.setContentDescription("清除会话搜索");
+   clearSearch.setTextSize(20);
+   clearSearch.setPadding(0, 0, 0, 0);
+   clearSearch.setVisibility(View.GONE);
+   clearSearch.setBackground(new android.graphics.drawable.RippleDrawable(
+       android.content.res.ColorStateList.valueOf(palette.ripple), null,
+       surface(android.graphics.Color.WHITE, 12)));
+   FrameLayout.LayoutParams clearLayout = new FrameLayout.LayoutParams(dp(48), dp(48),
+       Gravity.END | Gravity.CENTER_VERTICAL);
+   searchRow.addView(clearSearch, clearLayout);
+   LinearLayout.LayoutParams searchLayout = new LinearLayout.LayoutParams(-1, -2);
+   searchLayout.bottomMargin = dp(8);
+   panel.addView(searchRow, searchLayout);
+   search.addTextChangedListener(new android.text.TextWatcher() {
+     public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+     public void onTextChanged(CharSequence value, int start, int before, int count) {
+       clearSearch.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
+       renderSessionRows(false);
+     }
+     public void afterTextChanged(android.text.Editable value) {}
+   });
+
+   sessionList = new ScrollView(this);
+   sessionRows = new LinearLayout(this);
+   sessionRows.setOrientation(LinearLayout.VERTICAL);
+   sessionList.addView(sessionRows, new ScrollView.LayoutParams(-1, -2));
+   panel.addView(sessionList, new LinearLayout.LayoutParams(-1, 0, 1));
+
+   drawer.setContentView(panel);
+   panel.requestFocus();
+   drawer.setOnDismissListener(ignored -> {
+     panel.animate().cancel();
+     if (sessionDrawer != drawer) return;
+     sessionDrawer = null;
+     sessionSearch = null;
+     sessionList = null;
+     sessionRows = null;
+     sessionRefresh = null;
+   });
+   Window window = drawer.getWindow();
+   if (window != null) {
+     window.setBackgroundDrawableResource(android.R.color.transparent);
+     window.setGravity(Gravity.START | Gravity.TOP);
+     window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+     window.setDimAmount(.46f);
+     window.setWindowAnimations(0);
+     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+         | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+   }
+   drawer.show();
+   if (window != null) {
+     int width = getResources().getDisplayMetrics().widthPixels;
+     window.setLayout(Math.min(dp(384), Math.max(1, width - dp(40))), -1);
+     if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+       panel.setTranslationX(rtl ? dp(12) : -dp(12));
+       panel.setAlpha(.9f);
+       panel.animate().translationX(0).alpha(1).setDuration(180)
+           .setInterpolator(new android.view.animation.PathInterpolator(.22f, 1f, .36f, 1f)).start();
+     }
+   }
+   renderSessionRows(false);
+   if (ready) call("sessions.list", new JSONObject());
+ }
+
+ private void renderSessionRows(boolean keepScroll) {
+   Dialog drawer = sessionDrawer;
+   ScrollView list = sessionList;
+   if (drawer == null || list == null || sessionRows == null || sessionSearch == null) return;
+   String query = sessionSearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+   int oldScroll = keepScroll ? list.getScrollY() : 0;
+   sessionRefresh.setEnabled(ready);
+   sessionRefresh.setAlpha(ready ? 1f : .45f);
+   sessionRows.removeAllViews();
+   for (int i = 0; i < sessionCatalog.length(); i++) {
+     JSONObject item = sessionCatalog.optJSONObject(i);
+     if (item == null) continue;
+     String id = item.optString("id");
+     if (id.isEmpty()) continue;
+     String name = item.optString("name").trim();
+     if (name.isEmpty()) name = item.optString("title").trim();
+     if (name.isEmpty()) name = id;
+     String directory = item.optString("cwd").trim();
+     if (!query.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(query)
+         && !directory.toLowerCase(Locale.ROOT).contains(query)
+         && !id.toLowerCase(Locale.ROOT).contains(query)) continue;
+     sessionRows.addView(sessionRow(name, sessionWorkspaceName(directory), id.equals(thread), () -> {
+       openConversation(item);
+       drawer.dismiss();
+     }));
+   }
+   if (sessionRows.getChildCount() == 0) {
+     String message = !ready ? "连接电脑后显示会话" : query.isEmpty() ? "暂无会话" : "未找到匹配会话";
+     TextView empty = text(message, 14);
+     empty.setTextColor(palette.muted);
+     empty.setTextIsSelectable(false);
+     empty.setGravity(Gravity.CENTER_HORIZONTAL);
+     empty.setPadding(dp(8), dp(24), dp(8), dp(12));
+     sessionRows.addView(empty);
+   }
+   list.post(() -> {
+     if (sessionList == list && sessionSearch.getText().toString().trim().toLowerCase(Locale.ROOT).equals(query)) {
+       list.scrollTo(0, oldScroll);
+     }
+   });
+ }
+
+ private String sessionWorkspaceName(String directory) {
+   String path = directory.replace('\\', '/');
+   int end = path.length();
+   while (end > 1 && path.charAt(end - 1) == '/') end--;
+   int separator = path.lastIndexOf('/', end - 1);
+   return separator + 1 < end ? path.substring(separator + 1, end) : path;
+ }
+
+ private View sessionRow(String title, String workspace, boolean selected, Runnable open) {
+   LinearLayout row = new LinearLayout(this);
+   row.setGravity(Gravity.CENTER_VERTICAL);
+   row.setPaddingRelative(dp(12), dp(9), dp(12), dp(9));
+   row.setMinimumHeight(dp(52));
+   row.setFocusable(true);
+   row.setSelected(selected);
+   row.setBackground(buttonSurface(selected ? palette.selectedSurface : palette.cardSurface, 12));
+   row.setOnClickListener(ignored -> open.run());
+   row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+     @Override public void onInitializeAccessibilityNodeInfo(View host,
+         android.view.accessibility.AccessibilityNodeInfo info) {
+       super.onInitializeAccessibilityNodeInfo(host, info);
+       info.setClassName(Button.class.getName());
+     }
+   });
+
+   LinearLayout labels = new LinearLayout(this);
+   labels.setOrientation(LinearLayout.VERTICAL);
+   labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+   TextView name = text(title, 15);
+   name.setTextIsSelectable(false);
+   name.setPadding(0, 0, 0, 0);
+   name.setMaxLines(2);
+   name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+   if (selected) name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+   labels.addView(name, new LinearLayout.LayoutParams(-1, -2));
+   boolean showWorkspace = !workspace.isEmpty() && !workspace.equalsIgnoreCase(title);
+   if (showWorkspace) {
+     TextView detail = text(workspace, 12);
+     detail.setTextIsSelectable(false);
+     detail.setTextColor(selected ? palette.selectedMuted : palette.muted);
+     detail.setPadding(0, dp(3), 0, 0);
+     detail.setSingleLine();
+     detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+     labels.addView(detail, new LinearLayout.LayoutParams(-1, -2));
+   }
+   row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+   if (selected) {
+     TextView mark = text("✓", 13);
+     mark.setTextIsSelectable(false);
+     mark.setTextColor(palette.onAccent);
+     mark.setGravity(Gravity.CENTER);
+     mark.setPadding(0, 0, 0, 0);
+     mark.setBackground(surface(palette.accent, 12));
+     mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+     LinearLayout.LayoutParams markLayout = new LinearLayout.LayoutParams(dp(22), dp(22));
+     markLayout.setMarginStart(dp(10));
+     row.addView(mark, markLayout);
+   }
+   row.setContentDescription(title + (showWorkspace ? "，工作目录 " + workspace : ""));
+   LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+   layout.bottomMargin = dp(5);
+   row.setLayoutParams(layout);
+   return row;
+ }
 
  String permissionName(String mode){return "full".equals(mode)?"完全访问":"auto".equals(mode)?"自动审核":"ask".equals(mode)?"需要审批":"自定义权限";}
  void readPermissions(){if(thread.isEmpty()){notice("请先在侧边栏选择会话");return;}try{notice("正在读取当前会话权限…");call("session.permissions.read",new JSONObject().put("threadId",thread));}catch(Exception ex){notice("权限读取失败");}}
@@ -812,17 +1213,63 @@ public class MainActivity extends Activity {
    return false;
  }
 
+ private void updateConversationHeader() {
+   appTitle.setText(thread.isEmpty() || conversationTitle.trim().isEmpty()
+       ? "Codex Anywhere" : conversationTitle);
+ }
+
+ private void showNoConversation() {
+   showHistoryPlaceholder("尚未选择会话", "在会话列表中打开记录，继续发送消息。");
+   welcomeAction = button("", () -> {
+     if (ready) openSessions();
+     else if (relayAuthenticated) devices();
+     else connection();
+   });
+   LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-2, -2);
+   layout.setMarginStart(dp(10));
+   layout.topMargin = dp(4);
+   body.addView(welcomeAction, layout);
+   styleWelcomeAction();
+   updateWelcomeAction();
+ }
+
+ private void styleWelcomeAction() {
+   welcomeAction.setTextColor(palette.onAccent);
+   welcomeAction.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+   welcomeAction.setBackground(buttonSurface(palette.accent, 14));
+ }
+
+ private void updateWelcomeAction() {
+   if (welcomeAction != null) {
+     String label = ready ? "打开会话列表" : relayAuthenticated ? "选择电脑" : "连接电脑";
+     if (!label.contentEquals(welcomeAction.getText())) welcomeAction.setText(label);
+   }
+ }
+
  void showHistoryPlaceholder(String title,String detail) {
+   updateConversationHeader();
+   welcomeAction = null;
    body.removeAllViews();
-   body.addView(text(conversationTitle.isEmpty()?"会话":conversationTitle,20));
-   body.addView(text(title,16));body.addView(text(detail,13));
+   TextView heading = text(title, 22);
+   heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+   heading.setTextIsSelectable(false);
+   heading.setPadding(dp(10), dp(34), dp(10), 0);
+   body.addView(heading);
+   TextView description = text(detail, 14);
+   description.setTextIsSelectable(false);
+   description.setPadding(dp(10), dp(7), dp(10), dp(10));
+   description.setTag(HistoryTone.MUTED);
+   colorHistory(description);
+   body.addView(description);
  }
 
  void renderConversation(boolean forceBottom) {
-   if(thread.isEmpty())return;
+   if(thread.isEmpty()){showNoConversation();return;}
+   updateConversationHeader();
    int oldY=historyScroll.getScrollY();
    boolean following=forceBottom||body.getHeight()-oldY-historyScroll.getHeight()<dp(100);
-   body.removeAllViews();body.addView(text(conversationTitle.isEmpty()?"会话":conversationTitle,19));
+   welcomeAction = null;
+   body.removeAllViews();
    for(ConversationHistory.Message row:historyMessages)addMessage(row.kind,row.text,"");
    for(SendLedger.Entry entry:sends.entries(selectedDeviceId,thread)) {
      if(entry.state.equals("confirmed"))continue;
@@ -830,21 +1277,63 @@ public class MainActivity extends Activity {
      addMessage("user",entry.text,label);
    }
    if(!streamText.isEmpty())addMessage("assistant",streamText,"正在回复…");
-   if(historyLoaded&&historyMessages.isEmpty()&&sends.entries(selectedDeviceId,thread).isEmpty())body.addView(text("这个会话暂无文字消息",14));
-   historyScroll.post(()->{if(following)historyScroll.fullScroll(View.FOCUS_DOWN);else historyScroll.scrollTo(0,oldY);});
+   if (body.getChildCount() == 0) {
+     if (historyLoaded) showHistoryPlaceholder("暂无文字消息", "发送消息后，会在这里显示对话。");
+     else showHistoryPlaceholder("会话暂未加载", ready ? "正在从电脑读取最新记录。" : "连接电脑后会自动同步。");
+   }
+   historyScroll.post(() -> historyScroll.scrollTo(0,
+       following ? Math.max(0, body.getHeight() - historyScroll.getHeight()) : oldY));
  }
 
  void addMessage(String kind,String value,String state) {
    if(value==null||value.isEmpty())return;
    LinearLayout card=new LinearLayout(this);card.setOrientation(1);
    boolean user=kind.equals("user");
-   card.setTag(user ? HistoryTone.USER_CARD : HistoryTone.ASSISTANT_CARD);
+   if (user) card.setTag(HistoryTone.USER_CARD);
    TextView role=text(user?"你":kind.equals("assistant")?"Codex":kind.equals("progress")?"任务进度":"会话提示",12);
-   role.setTag(user ? HistoryTone.ACCENT : HistoryTone.MUTED);card.addView(role);
-   card.addView(text(value,16));
-   if(!state.isEmpty()){TextView badge=text(state,12);badge.setTag(state.startsWith("发送失败") ? HistoryTone.ERROR : HistoryTone.MUTED);card.addView(badge);}
+   role.setTextIsSelectable(false);
+   role.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+   role.setPadding(dp(13),dp(10),dp(13),0);
+   role.setTag(user ? HistoryTone.MUTED : HistoryTone.ACCENT);card.addView(role);
+   MessageLinks.Rendered rendered = MessageLinks.render(value);
+   TextView message = text(rendered.text,16);
+   message.setPadding(dp(13), dp(4), dp(13), dp(11));
+   message.setLineSpacing(dp(4), 1.04f);
+   if (!rendered.links.isEmpty()) {
+     android.text.SpannableString linked = new android.text.SpannableString(rendered.text);
+     for (MessageLinks.Link link : rendered.links) {
+       linked.setSpan(new android.text.style.URLSpan(link.url) {
+         @Override public void onClick(View view) { openMessageLink(getURL()); }
+       }, link.start, link.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+     }
+     message.setText(linked, TextView.BufferType.SPANNABLE);
+     message.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+   }
+   card.addView(message);
+   if(!state.isEmpty()) {
+     TextView badge=text(state,12);
+     badge.setTextIsSelectable(false);
+     badge.setPadding(dp(12),0,dp(12),dp(9));
+     badge.setTag(state.startsWith("发送失败") ? HistoryTone.ERROR : HistoryTone.MUTED);
+     card.addView(badge);
+   }
    colorHistory(card);
-   LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(-1,-2);layout.setMargins(user?dp(18):0,dp(8),user?0:dp(12),dp(8));body.addView(card,layout);
+   LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(user ? -2 : -1, -2);
+   layout.gravity = user ? Gravity.END : Gravity.START;
+   layout.setMarginStart(user ? dp(48) : 0);
+   layout.topMargin = dp(4);
+   layout.bottomMargin = dp(8);
+   body.addView(card, layout);
+ }
+
+ private void openMessageLink(String address) {
+   String url = MessageLinks.webUrl(address);
+   if (url == null) return;
+   try {
+     startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
+   } catch (ActivityNotFoundException | SecurityException error) {
+     notice("手机没有能打开此链接的应用。");
+   }
  }
 
  private static String sendError(String error) {
@@ -991,5 +1480,5 @@ public class MainActivity extends Activity {
 
 protected void onResume(){super.onResume();foreground=true;if(accounts!=null)accounts.setForeground(true);if(phoneShell!=null)phoneShell.setForeground(true);if(engine!=null){engine.onResume();if(engineLoaded)js("setForeground(true)");}updateNotificationWatch();if(ready&&!thread.isEmpty())scheduleHistory(0);}
 protected void onPause(){foreground=false;if(accounts!=null)accounts.setForeground(false);if(phoneShell!=null)phoneShell.setForeground(false);if(engineLoaded)js("setForeground(false)");cancelHistoryPoll();if(draft!=null&&prefs!=null)prefs.edit().putString(draftKey(),draft.getText().toString()).apply();super.onPause();}
-protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)models.select("",false);if(phoneShell!=null)phoneShell.close();syncHandler.removeCallbacksAndMessages(null);dismissDeviceSheet();if(connectionDialog!=null)connectionDialog.dismiss();engine.destroy();super.onDestroy();}
+protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)models.select("",false);if(phoneShell!=null)phoneShell.close();syncHandler.removeCallbacksAndMessages(null);dismissDeviceSheet();if(connectionDialog!=null)connectionDialog.dismiss();if(sessionDrawer!=null)sessionDrawer.dismiss();if(actionsSheet!=null)actionsSheet.dismiss();engine.destroy();super.onDestroy();}
 }

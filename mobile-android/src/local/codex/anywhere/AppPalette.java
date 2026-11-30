@@ -15,37 +15,39 @@ final class AppPalette {
     final int canvasStart, canvasEnd, text, muted, hint, accent, onAccent;
     final int border, softBorder, statusSurface, buttonSurface;
     final int inputSurface, focusedSurface, cardSurface, selectedSurface, selectedMuted;
-    final int dialogStart, dialogEnd, sidebarSurface, indicatorOutline, sheetHandle;
+    final int dialogStart, dialogEnd, sidebarSurface, indicatorOutline;
     final int ripple, highlight, error, errorSurface, errorBorder;
+    final int online, connecting;
 
     private AppPalette(boolean day) {
         this.day = day;
-        canvasStart = day ? 0xfff7f9ff : 0xff192336;
-        canvasEnd = day ? 0xffe9eef8 : 0xff0a121f;
-        text = day ? 0xff222c3e : 0xffe4ebf4;
-        muted = day ? 0xff536278 : 0xffaebbd1;
-        hint = day ? 0xff5f6f86 : 0xff8596ad;
-        accent = day ? 0xff684497 : 0xffc8b2ea;
-        onAccent = day ? 0xffffffff : 0xff241b36;
-        border = day ? 0xffc5d0e0 : 0xff39495f;
-        softBorder = day ? 0xffd4ddeb : 0x408699b5;
-        statusSurface = day ? 0xffe8edf7 : 0x402b3c54;
-        buttonSurface = day ? 0xffedf1f9 : 0xff213047;
-        inputSurface = day ? 0xffffffff : 0xff111e30;
-        focusedSurface = day ? 0xfff5f0fc : 0xff1b2a40;
-        cardSurface = day ? 0xfff9fbff : 0xff1b2a3f;
-        selectedSurface = day ? 0xffede4f7 : 0xff302d45;
-        selectedMuted = day ? 0xff59496d : 0xffc7bdd8;
-        dialogStart = day ? 0xfffcfdff : 0xff19283d;
-        dialogEnd = day ? 0xffedf2fa : 0xff101b2b;
-        sidebarSurface = day ? 0xfff3f6fc : 0xff162337;
-        indicatorOutline = day ? 0xff7a879a : 0xff617189;
-        sheetHandle = day ? 0xffa2afc1 : 0xff506078;
-        ripple = day ? 0x25684497 : 0x20c8b2ea;
-        highlight = day ? 0x40684497 : 0x55c8b2ea;
+        canvasStart = day ? 0xfff9f8fc : 0xff15151c;
+        canvasEnd = day ? 0xfff6f5fa : 0xff13131a;
+        text = day ? 0xff242332 : 0xfff0eef7;
+        muted = day ? 0xff58566b : 0xffb2aec3;
+        hint = day ? 0xff656176 : 0xffa09bb1;
+        accent = day ? 0xff623c9e : 0xffd1baff;
+        onAccent = day ? 0xffffffff : 0xff242030;
+        border = day ? 0xffd9d4e5 : 0xff393546;
+        softBorder = day ? 0x252e214b : 0x32b4a6d5;
+        statusSurface = day ? 0xffefedf5 : 0xff201e2a;
+        buttonSurface = day ? 0xfff0edf7 : 0xff262331;
+        inputSurface = day ? 0xffffffff : 0xff1c1a24;
+        focusedSurface = day ? 0xfff8f5fd : 0xff242030;
+        cardSurface = day ? 0xffffffff : 0xff211f2a;
+        selectedSurface = day ? 0xffeae2f8 : 0xff322742;
+        selectedMuted = day ? 0xff5b4875 : 0xffd2c3e9;
+        dialogStart = day ? 0xffffffff : 0xff282533;
+        dialogEnd = day ? 0xfffaf9fd : 0xff211e2b;
+        sidebarSurface = day ? 0xfffdfcff : 0xff1d1b26;
+        indicatorOutline = day ? 0xff7a7489 : 0xff817992;
+        ripple = day ? 0x2b623c9e : 0x2bd1baff;
+        highlight = day ? 0x3d623c9e : 0x55d1baff;
         error = day ? 0xff90293d : 0xffedb5bd;
         errorSurface = day ? 0xfff9e5eb : 0x303d263b;
         errorBorder = day ? 0xffe9b9c6 : 0x604f3c54;
+        online = day ? 0xff237657 : 0xff8bd7b3;
+        connecting = day ? 0xff956319 : 0xffedc577;
     }
 
     static AppPalette read(Context context) {
