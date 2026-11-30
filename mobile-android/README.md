@@ -1,4 +1,4 @@
-# Codex Anywhere Android 0.6.7
+# Codex Anywhere Android 0.6.8
 
 面向自托管 Codex Anywhere 中继的非官方 Android 客户端。原生 Java 界面负责设备选择、会话列表、文字记录、草稿、请求状态和权限选择；本地打包的 JavaScript 模块负责设备认证、WebSocket 和端到端加密。不可见的 WebView 仅加载固定的本地协议资源，不加载远程聊天页面。
 
@@ -17,6 +17,21 @@
 - 当前选择的电脑和会话有任务完成、失败、等待审批或等待输入时，可收到系统通知。点击通知回到对应会话。通知不会显示消息、命令或项目路径，锁屏上隐藏内容。
 - 当前电脑从在线变为离线时会提醒；点击通知可查看电脑列表。手机与中继的连接断开时，不会误报电脑离线。
 - 电脑需要运行新版连接器。通知通过现有的加密连接发送；App 退到后台且连接仍在线时也可以收到。App 被系统停止、断网或强制退出后不会收到离线推送。
+
+## 手机 Shell
+
+- 输入框上方的「手机 Shell」在本机执行命令，显示退出码和输出。每条命令使用独立进程，等待最多 30 秒，输出最多保留 32 KiB。
+- 手机已安装并配置 `su` 时，可以在面板内请求 Root 授权。应用通过手机的 Root 管理器授权，关闭面板后本次 Root 选择失效。
+- 连接电脑后，在面板里开启「允许 Codex 请求」。来自所选电脑的每条命令都在手机上显示命令内容和启动权限，确认后才执行。切换电脑、断线或关闭面板会结束接收。取消或超时会尝试结束所启动的进程，命令已经拉起的其他后台进程可能继续运行。
+
+需要使用更新后的 Windows 连接器。在电脑上从项目根目录运行以下命令。第一个列出已开启接收的手机，第二个让手机确认并执行 Root 身份检查，返回的 UID 为 `0` 时表示取得 Root 权限。
+
+```powershell
+node scripts/phone-shell.mjs --list
+node scripts/phone-shell.mjs --root -- 'id -u'
+```
+
+连接多台手机时，用 `--device ID` 选择一台。命令和参数写在 `--` 后的同一个字符串中，`--timeout` 可设为 1 至 30 秒。命令结果和退出码会返回 Windows 调用方。
 
 ## 电脑上的 Codex 账号
 
@@ -51,7 +66,7 @@
 
 Windows 上运行 powershell -ExecutionPolicy Bypass -File build.ps1。依赖 JDK 21、Android SDK platform/build-tools 35、libs/zxing-core-3.5.3.jar。修改协议模块后须先通过 esbuild 打包 engine/protocol.ts 至 assets/protocol.js。
 
-产物为 out/CodexAnywhere-0.6.7.apk。本地开发签名位于 out/development.jks，须保留以便覆盖更新，不要发布该密钥。
+产物为 out/CodexAnywhere-0.6.8.apk。本地开发签名位于 out/development.jks，须保留以便覆盖更新，不要发布该密钥。
 
 历史消息加载和前台自动同步曾在小米 13 / Android 16 验证。消息发送状态、历史解析和连接恢复有独立测试。
 

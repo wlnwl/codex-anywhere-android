@@ -22,6 +22,8 @@ import { join } from 'node:path';
 import { ConnectorSecureChannels } from './secure-channels.js';
 import { connectorSessionModelSettingsPath } from './session-model-settings.js';
 import { ManagedSessions, connectorManagedSessionsPath } from './managed-sessions.js';
+import { PhoneShell } from './phone-shell.js';
+import { startPhoneShellEndpoint } from './phone-shell-endpoint.js';
 import { createConnectorAuthProof } from '../shared/auth.js';
 import { createDeviceAuthProof } from '../shared/device-auth.js';
 import {
@@ -91,6 +93,15 @@ const browser = process.env.BRIDGE_BROWSER_ENDPOINT_FILE
   ? new BrowserSessionBroker(deviceId, (frame) => secureChannels.sendEvent(frame)) : undefined;
 const browserEndpoint = browser
   ? await startBrowserEndpoint(browser, process.env.BRIDGE_BROWSER_ENDPOINT_FILE!) : undefined;
+const phoneShell = mode === 'desktop' ? new PhoneShell(
+  ({ clientId, channelId }) => secureChannels.hasChannel(clientId, channelId),
+  ({ clientId, channelId }, event, payload) => secureChannels.sendEvent({ type: 'event', event, clientId, payload }, channelId),
+) : undefined;
+const phoneShellEndpoint = phoneShell
+  ? await startPhoneShellEndpoint(phoneShell, join(homedir(), '.codex-anywhere', 'phone-shell.json')).catch(() => {
+    console.error('Could not start the local Android shell endpoint.');
+    return undefined;
+  }) : undefined;
 const desktopNotifications = desktop ? new DesktopNotifications({
   allowed: threadId => codex.canOwnSession(threadId),
   current: ({ clientId, channelId }): boolean => secureChannels.hasChannel(clientId, channelId),
@@ -108,6 +119,7 @@ const handleRequest = createRequestHandler({
   onSessionStatuses: snapshot => secureChannels.broadcastEvent({ type: 'event', event: 'sessions.status', payload: snapshot }),
   watchDesktopNotifications: desktopNotifications?.watch.bind(desktopNotifications),
   browser,
+  phoneShell: phoneShellEndpoint ? phoneShell : undefined,
   codex,
   desktop,
   fileUploads: new FileUploadManager(),
@@ -222,6 +234,7 @@ function connect() {
 function scheduleReconnect() {
   if (stopped || reconnectTimer) return;
   browser?.clear();
+  phoneShell?.clear();
   desktopNotifications?.clear();
   secureChannels.clear();
   const delay = Math.min(30_000, 1_000 * (2 ** reconnectAttempt)) + Math.floor(Math.random() * 500);
@@ -236,6 +249,7 @@ async function shutdown() {
   stopped = true;
   if (reconnectTimer) clearTimeout(reconnectTimer);
   await browserEndpoint?.close();
+  await phoneShellEndpoint?.close();
   desktopNotifications?.clear();
   secureChannels.clear();
   socket?.close(1000, 'connector shutdown');

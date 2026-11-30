@@ -5,6 +5,7 @@ import type { DesktopControls } from './desktop-controls.js';
 import type { FileUploadManager } from './file-uploads.js';
 import type { BrowserSessionBroker } from '../browser-control/session-broker.js';
 import type { AccountControls } from './account-controls.js';
+import type { PhoneShell } from './phone-shell.js';
 import { SESSION_STATUS_MAX_AGE_MS, type SessionStatusSnapshot } from '../shared/session-status.js';
 import {
   mergeDesktopSessionStatuses,
@@ -70,6 +71,7 @@ type DesktopGateway = {
 };
 type Dependencies = {
   accounts?: Pick<AccountControls, 'dispatch'>;
+  phoneShell?: Pick<PhoneShell, 'dispatch'>;
   onSessionStatuses?(snapshot: SessionStatusSnapshot): void;
   watchDesktopNotifications?(target: { clientId: string; channelId: string }, payload: Payload): unknown;
   browser?: BrowserSessionBroker;
@@ -119,6 +121,7 @@ async function headerModelCatalog(codex: CodexGateway) {
 
 export function createRequestHandler({
   codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, browser, accounts,
+  phoneShell,
   deviceLabel = deviceId, mode = desktop ? 'desktop' : 'headless',
   networkAccess = false, allowFullAccess = false, onSessionStatuses, watchDesktopNotifications,
 }: Dependencies) {
@@ -154,7 +157,7 @@ export function createRequestHandler({
     try {
       const run = () => dispatchAction({
         action, payload, requestId, clientId, clientDeviceId, clientChannelId,
-        codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts,
+        codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell,
         networkAccess, allowFullAccess, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
       });
       const data = await (MEASURED_ACTIONS.has(action) ? measureOperation(action, run) : run());
@@ -167,11 +170,16 @@ export function createRequestHandler({
 
 async function dispatchAction({
   action, payload, requestId, clientId, clientDeviceId, clientChannelId,
-  codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts,
+  codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell,
   networkAccess, allowFullAccess, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
 }: DispatchContext) {
   const managedSession = mode === 'desktop'
     && codex.ownsManagedSession?.(String(payload.threadId || '').trim()) === true;
+  if (action.startsWith('phone.shell.')) {
+    if (!phoneShell) throw new Error('phone_shell_unavailable');
+    if (!clientId || !clientDeviceId || !clientChannelId) throw new Error('phone_shell_denied');
+    return phoneShell.dispatch(action, payload, { clientId, deviceId: clientDeviceId, channelId: clientChannelId });
+  }
   if (action === 'task.notifications.watch') {
     if (!clientId || !clientChannelId) throw new Error('notification_authenticated_channel_required');
     return watchDesktopNotifications?.({ clientId, channelId: clientChannelId }, payload)

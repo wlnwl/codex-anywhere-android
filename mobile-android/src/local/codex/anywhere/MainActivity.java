@@ -7,13 +7,14 @@ public class MainActivity extends Activity {
  final Map<String,Integer> requestGenerations=new HashMap<>();
  final Map<String,String> requestDevices=new HashMap<>();
  List<ConversationHistory.Message> historyMessages=new ArrayList<>();
- ScrollView historyScroll;Button sendButton,modelButton;
+ ScrollView historyScroll;Button sendButton,modelButton,shellButton;
  String historyRequestId="",historySignature="",conversationTitle="",streamText="",streamTurnId="";
  boolean foreground=true,historyLoaded=false,historyDirty=false,selectingDevice=false,forceHistoryBottom=false;
  boolean relayAuthenticated=false;
  Dialog deviceSheet;
  AccountUi accounts;
  ModelUi models;
+ LocalShellUi phoneShell;
  TaskNotifications notifications;
  TaskNotifications.Target notificationTarget;
  TextView approvalStatus;
@@ -108,11 +109,17 @@ public class MainActivity extends Activity {
    body.setContentDescription("会话消息区域");
    root.addView(historyScroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
+   LinearLayout composerTools = new LinearLayout(this);
+   composerTools.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
    modelButton = button("模型与思考强度 ▾", () -> models.open());
    modelButton.setSingleLine();
    modelButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
-   root.addView(modelButton, new LinearLayout.LayoutParams(-1, dp(44)));
+   composerTools.addView(modelButton, new LinearLayout.LayoutParams(0, dp(48), 1));
    models = new ModelUi(popupUi, this::call, modelButton);
+   phoneShell = new LocalShellUi(this, popupUi, (action, payload) -> ready ? call(action, payload) : null);
+   shellButton = button("手机 Shell", phoneShell::open);
+   composerTools.addView(shellButton, new LinearLayout.LayoutParams(-2, dp(48)));
+   root.addView(composerTools);
    draft = new EditText(this);
    draft.setHint("写下你的想法…");
    draft.setMinLines(2);
@@ -200,6 +207,7 @@ public class MainActivity extends Activity {
    sendButton.setBackground(surface(choice.accent, 16));
    sendButton.setTextColor(choice.onAccent);
    styleButton(modelButton);
+   styleButton(shellButton);
    colorHistory(body);
  }
 
@@ -293,6 +301,11 @@ public class MainActivity extends Activity {
      if(frameType.equals("ack")){if("turn.start".equals(pending.get(id))){sends.acknowledge(id);if(thread.equals(requestThreads.get(id))&&selectedDeviceId.equals(requestDevices.get(id)))renderConversation(false);}return;}
      if(frameType.equals("event")){
        if(isCurrentRelay(e)&&!selectedDeviceId.isEmpty()&&selectedDeviceId.equals(e.optString("deviceId"))){
+         String event=frame.optString("event");
+         if(LocalShellUi.REQUEST.equals(event)||LocalShellUi.CANCEL.equals(event)){
+           if(ready)phoneShell.handleRemoteEvent(event,frame.optJSONObject("payload"));
+           return;
+         }
          handleNotificationEvent(e.optString("relayOrigin"),frame);
          handleLiveEvent(frame);
        }
@@ -303,6 +316,10 @@ public class MainActivity extends Activity {
      Integer requestGeneration=requestGenerations.remove(id);
      if(action==null)return;
      android.util.Log.i("CodexSync","response "+action+" ok="+frame.optBoolean("ok"));
+     if(action.startsWith("phone.shell.")) {
+       if(selectedDeviceId.equals(device))phoneShell.handleResponse(id,frame.optBoolean("ok"));
+       return;
+     }
      if(action.equals(AccountUi.QUOTA_ACTION)) {
        if(selectedDeviceId.equals(device)) accounts.handleQuotaResponse(id,frame.optBoolean("ok"),frame.optJSONObject("data"));
        return;
@@ -406,6 +423,10 @@ public class MainActivity extends Activity {
  void failRequest(String id,String message,boolean uncertain) {
    String action=pending.remove(id),target=requestThreads.remove(id),device=requestDevices.remove(id);
    requestGenerations.remove(id);if(action==null)return;
+   if(action.startsWith("phone.shell.")) {
+     if(selectedDeviceId.equals(device))phoneShell.handleResponse(id,false);
+     return;
+   }
    if(action.equals(AccountUi.QUOTA_ACTION)) {
      if(selectedDeviceId.equals(device)) accounts.handleQuotaResponse(id,false,null);
      return;
@@ -446,6 +467,7 @@ public class MainActivity extends Activity {
  void invalidateDeviceConnection() {
    showApprovalStatus(false);
    ready=false;selectingDevice=false;generation++;
+   phoneShell.disconnect(false);
    if(accounts!=null)accounts.close();
    models.select("",false);
    cancelHistoryPoll();historyRequestId="";historyDirty=false;
@@ -527,6 +549,7 @@ public class MainActivity extends Activity {
 
  void selectComputer(String id,String label) {
      showApprovalStatus(false);
+     phoneShell.disconnect(ready);
      prefs.edit().putString(draftKey(),draft.getText().toString()).apply();
      accounts.close();models.select("",false);sends.disconnect(selectedDeviceId);generation++;cancelHistoryPoll();historyRequestId="";historyDirty=false;
      selectedDeviceId=id;selectingDevice=true;deviceButton.setText(label+" ▾");
@@ -966,7 +989,7 @@ public class MainActivity extends Activity {
    sheet.show();
  }
 
-protected void onResume(){super.onResume();foreground=true;if(accounts!=null)accounts.setForeground(true);if(engine!=null){engine.onResume();if(engineLoaded)js("setForeground(true)");}updateNotificationWatch();if(ready&&!thread.isEmpty())scheduleHistory(0);}
-protected void onPause(){foreground=false;if(accounts!=null)accounts.setForeground(false);if(engineLoaded)js("setForeground(false)");cancelHistoryPoll();if(draft!=null&&prefs!=null)prefs.edit().putString(draftKey(),draft.getText().toString()).apply();super.onPause();}
-protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)models.select("",false);syncHandler.removeCallbacksAndMessages(null);dismissDeviceSheet();if(connectionDialog!=null)connectionDialog.dismiss();engine.destroy();super.onDestroy();}
+protected void onResume(){super.onResume();foreground=true;if(accounts!=null)accounts.setForeground(true);if(phoneShell!=null)phoneShell.setForeground(true);if(engine!=null){engine.onResume();if(engineLoaded)js("setForeground(true)");}updateNotificationWatch();if(ready&&!thread.isEmpty())scheduleHistory(0);}
+protected void onPause(){foreground=false;if(accounts!=null)accounts.setForeground(false);if(phoneShell!=null)phoneShell.setForeground(false);if(engineLoaded)js("setForeground(false)");cancelHistoryPoll();if(draft!=null&&prefs!=null)prefs.edit().putString(draftKey(),draft.getText().toString()).apply();super.onPause();}
+protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)models.select("",false);if(phoneShell!=null)phoneShell.close();syncHandler.removeCallbacksAndMessages(null);dismissDeviceSheet();if(connectionDialog!=null)connectionDialog.dismiss();engine.destroy();super.onDestroy();}
 }
