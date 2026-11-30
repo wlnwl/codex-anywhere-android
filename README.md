@@ -4,9 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 This distribution adds a native Android client and Codex account controls for Android and Web to the MIT-licensed Codex Anywhere upstream project. The upstream Web and relay documentation below refers to v0.4.5. [Upstream project](https://github.com/gaotong132/codex-anywhere)
 
-[Download Android APK v0.6.3](https://github.com/wlnwl/codex-anywhere-android/releases/download/android-v0.6.3/CodexAnywhere-0.6.3.apk) · [Release notes](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.6.3) · [Android setup and build](mobile-android/README.md)
-
-The Android source is at v0.6.8. The link above still downloads the published v0.6.3 APK.
+[Download Android APK v0.6.8](https://github.com/wlnwl/codex-anywhere-android/releases/download/android-v0.6.8/CodexAnywhere-0.6.8.apk) · [Release notes](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.6.8) · [Android setup and build](mobile-android/README.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](docs/release-0.4.5.md) · [Documentation index](docs/README.md)
 
@@ -43,7 +41,7 @@ Use the sun and moon switch in the Android toolbar or at the upper right of the 
 
 Account management requires the connector from this repository and a Codex version that supports the account and device-code APIs.
 
-The public APK uses a separate signing key. If Android refuses an in-place update from a build signed with a different key, uninstall that build, install the public APK, and pair again. Uninstalling clears the app's local settings and device pairing.
+The 0.6.8 APK has the same signature as the self-hosted 0.6.8 download. Older GitHub releases such as 0.6.3 use a separate signing key. If Android refuses an in-place update from a build signed with a different key, uninstall that build, install the public APK, and pair again. Uninstalling clears the app's local settings and device pairing.
 
 ## What it does
 
