@@ -87,10 +87,11 @@ $task = New-ScheduledTask `
     -Description 'Keeps this PC connected to AI Anywhere while the user is signed in.'
 
 if ($PSCmdlet.ShouldProcess($TaskName, 'Register current-user connector task')) {
-    Register-ScheduledTask -TaskName $TaskName -InputObject $task -Force | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -InputObject $task -Force -ErrorAction Stop | Out-Null
+    if (-not $?) { throw "Failed to register scheduled task: $TaskName" }
     if (-not $NoStart) {
         try {
-            Start-ScheduledTask -TaskName $TaskName
+            Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
         }
         catch {
             Write-Warning "The task was registered but could not be started immediately. It will retry at the next sign-in. $($_.Exception.Message)"

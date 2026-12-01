@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Security.SecureString] $ConnectorToken,
     [string] $BridgeUrl,
@@ -87,7 +87,7 @@ else {
     [string] (Get-ExistingSetting -Name 'deviceId' -DefaultValue $(if ($existingConfig -and $Agent -eq 'codex') { 'personal-pc' } else { $defaultPrefix + [Guid]::NewGuid().ToString('N') }))
 }
 $effectiveDeviceLabel = if ($PSBoundParameters.ContainsKey('DeviceLabel')) { $DeviceLabel } else {
-    $defaultLabel = if ($Agent -eq 'antigravity') { "$env:COMPUTERNAME · Antigravity" } else { $env:COMPUTERNAME }
+    $defaultLabel = if ($Agent -eq 'antigravity') { "$env:COMPUTERNAME - Antigravity" } else { $env:COMPUTERNAME }
     [string] (Get-ExistingSetting -Name 'deviceLabel' -DefaultValue $defaultLabel)
 }
 if ($effectiveDeviceId -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'DeviceId must be 1-128 letters, numbers, dot, underscore, or dash.' }
@@ -185,7 +185,7 @@ $backgroundLauncher = $null
 try {
     & $taskRegistrarPath -ProjectRoot $projectRoot -TaskName $taskName -ConfigPath $(if ($Agent -ne 'codex') { $configPath } else { '' }) -NoStart:$NoStart
     $backgroundLauncher = "current-user background task: $taskName"
-    foreach ($obsoleteShortcut in @($shortcutPath, $legacyShortcutPath)) {
+    foreach ($obsoleteShortcut in (@($shortcutPath) + $legacyShortcutPaths)) {
         if (Test-Path -LiteralPath $obsoleteShortcut -PathType Leaf) {
             Remove-Item -LiteralPath $obsoleteShortcut -Force
         }
