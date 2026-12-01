@@ -9,12 +9,20 @@ Set-StrictMode -Version Latest
 [void][Reflection.Assembly]::LoadWithPartialName('System.Security')
 
 $projectRoot = if ($ProjectRoot) { [IO.Path]::GetFullPath($ProjectRoot) } else { Split-Path -Parent $PSScriptRoot }
-$primaryStateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex-anywhere'
+$primaryStateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.aianywhere'
+$previousStateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex-anywhere'
 $legacyStateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PersonalCodexBridge'
-$stateDirectory = if (
-    [IO.File]::Exists((Join-Path $primaryStateDirectory 'connector-token.dpapi')) -or
-    -not [IO.File]::Exists((Join-Path $legacyStateDirectory 'connector-token.dpapi'))
-) {
+$resolvedConfigPath = if ($ConfigPath) { [IO.Path]::GetFullPath($ConfigPath) } else { '' }
+$stateDirectory = if ($resolvedConfigPath) {
+    Split-Path -Parent $resolvedConfigPath
+}
+elseif ([IO.File]::Exists((Join-Path $primaryStateDirectory 'connector-token.dpapi'))) {
+    $primaryStateDirectory
+}
+elseif ([IO.File]::Exists((Join-Path $previousStateDirectory 'connector-token.dpapi'))) {
+    $previousStateDirectory
+}
+elseif (-not [IO.File]::Exists((Join-Path $legacyStateDirectory 'connector-token.dpapi'))) {
     $primaryStateDirectory
 }
 else {
@@ -22,9 +30,10 @@ else {
 }
 $secretPath = Join-Path $stateDirectory 'connector-token.dpapi'
 $deviceSecretPath = Join-Path $stateDirectory 'connector-device-key.dpapi'
-$configPath = if ($ConfigPath) { [IO.Path]::GetFullPath($ConfigPath) } else { Join-Path $stateDirectory 'connector.json' }
+$configPath = if ($resolvedConfigPath) { $resolvedConfigPath } else { Join-Path $stateDirectory 'connector.json' }
 $failurePath = Join-Path $stateDirectory 'last-start-error.log'
 $compiledConnectorPath = Join-Path $projectRoot 'build\connector\index.js'
+$processMarker = if ($resolvedConfigPath) { "--config `"$resolvedConfigPath`"" } else { '' }
 
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
 
@@ -34,7 +43,8 @@ try {
     $runningConnector = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
         Where-Object {
             $_.CommandLine -and
-            $_.CommandLine.IndexOf($compiledConnectorPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            $_.CommandLine.IndexOf($compiledConnectorPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+            ($(if ($processMarker) { $_.CommandLine.IndexOf($processMarker, [StringComparison]::OrdinalIgnoreCase) -ge 0 } else { $_.CommandLine.IndexOf('--config', [StringComparison]::OrdinalIgnoreCase) -lt 0 }))
         } |
         Select-Object -First 1
     if ($runningConnector) {
@@ -44,7 +54,8 @@ try {
         $confirmedConnector = Get-CimInstance Win32_Process -Filter "ProcessId = $($runningConnector.ProcessId)" |
             Where-Object {
                 $_.CommandLine -and
-                $_.CommandLine.IndexOf($compiledConnectorPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
+                $_.CommandLine.IndexOf($compiledConnectorPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                ($(if ($processMarker) { $_.CommandLine.IndexOf($processMarker, [StringComparison]::OrdinalIgnoreCase) -ge 0 } else { $_.CommandLine.IndexOf('--config', [StringComparison]::OrdinalIgnoreCase) -lt 0 }))
             } |
             Select-Object -First 1
         if ($confirmedConnector) { exit 0 }
@@ -89,9 +100,15 @@ function Resolve-TextSetting {
     return $DefaultValue
 }
 
+$agent = (Resolve-TextSetting 'BRIDGE_AGENT' 'agent' 'codex').ToLowerInvariant()
+if ($agent -notin @('codex', 'antigravity')) {
+    throw "Unsupported connector agent: $agent"
+}
 $bridgeUrl = Resolve-TextSetting 'BRIDGE_URL' 'bridgeUrl' 'ws://127.0.0.1:3300/ws'
 $deviceId = Resolve-TextSetting 'BRIDGE_DEVICE_ID' 'deviceId' 'personal-pc'
 $deviceLabel = Resolve-TextSetting 'BRIDGE_DEVICE_LABEL' 'deviceLabel' $deviceId
+$antigravityBin = Resolve-TextSetting 'ANTIGRAVITY_BIN' 'antigravityBin' ''
+$antigravityAppDataDir = Resolve-TextSetting 'ANTIGRAVITY_APP_DATA_DIR' 'antigravityAppDataDir' ''
 $browserEndpointFile = Resolve-TextSetting 'BRIDGE_BROWSER_ENDPOINT_FILE' 'browserEndpointFile' ''
 if ($browserEndpointFile -and -not [IO.Path]::IsPathRooted($browserEndpointFile)) {
     throw 'Browser endpoint state file must use an absolute private path.'
@@ -229,11 +246,23 @@ if (-not $compiledConnector) {
     throw 'Compiled connector is missing. Run npm run build:node.'
 }
 
-$desktopCodex = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin') `
-    -Filter codex.exe -Recurse -File -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-if (-not $desktopCodex -and -not (Get-Command codex.exe -ErrorAction SilentlyContinue)) {
-    throw 'Codex CLI executable was not found.'
+if ($agent -eq 'antigravity') {
+    $localAgy = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
+    $hasAgy = ($antigravityBin -and (Test-Path -LiteralPath $antigravityBin -PathType Leaf)) -or
+        (Test-Path -LiteralPath $localAgy -PathType Leaf) -or
+        [bool](Get-Command agy.exe -ErrorAction SilentlyContinue) -or
+        [bool](Get-Command agy -ErrorAction SilentlyContinue)
+    if (-not $hasAgy) {
+        throw 'Antigravity CLI (agy) executable was not found.'
+    }
+}
+else {
+    $desktopCodex = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin') `
+        -Filter codex.exe -Recurse -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $desktopCodex -and -not (Get-Command codex.exe -ErrorAction SilentlyContinue)) {
+        throw 'Codex CLI executable was not found.'
+    }
 }
 
     if (Test-Path -LiteralPath $failurePath -PathType Leaf) {
@@ -245,6 +274,12 @@ if (-not $desktopCodex -and -not (Get-Command codex.exe -ErrorAction SilentlyCon
     $env:BRIDGE_DEVICE_ID = $deviceId
     $env:BRIDGE_DEVICE_LABEL = $deviceLabel
     $env:BRIDGE_DEVICE_PRIVATE_KEY = $devicePrivateKey
+    $env:BRIDGE_AGENT = $agent
+    $env:BRIDGE_STATE_DIR = $stateDirectory
+    if ($antigravityBin) { $env:ANTIGRAVITY_BIN = $antigravityBin }
+    else { Remove-Item Env:ANTIGRAVITY_BIN -ErrorAction SilentlyContinue }
+    if ($antigravityAppDataDir) { $env:ANTIGRAVITY_APP_DATA_DIR = $antigravityAppDataDir }
+    else { Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue }
     if ($browserEndpointFile) { $env:BRIDGE_BROWSER_ENDPOINT_FILE = [IO.Path]::GetFullPath($browserEndpointFile) }
     else { Remove-Item Env:BRIDGE_BROWSER_ENDPOINT_FILE -ErrorAction SilentlyContinue }
     $env:CODEX_ALLOWED_ROOTS = $allowedRoots
@@ -253,7 +288,7 @@ if (-not $desktopCodex -and -not (Get-Command codex.exe -ErrorAction SilentlyCon
     $env:CODEX_ALLOW_FULL_ACCESS = $allowFullAccess
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = $nodePath
-    $startInfo.Arguments = "`"$compiledConnectorPath`""
+    $startInfo.Arguments = if ($processMarker) { "`"$compiledConnectorPath`" $processMarker" } else { "`"$compiledConnectorPath`"" }
     $startInfo.WorkingDirectory = $projectRoot
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
@@ -284,6 +319,10 @@ finally {
     Remove-Item Env:BRIDGE_DEVICE_ID -ErrorAction SilentlyContinue
     Remove-Item Env:BRIDGE_DEVICE_LABEL -ErrorAction SilentlyContinue
     Remove-Item Env:BRIDGE_DEVICE_PRIVATE_KEY -ErrorAction SilentlyContinue
+    Remove-Item Env:BRIDGE_AGENT -ErrorAction SilentlyContinue
+    Remove-Item Env:BRIDGE_STATE_DIR -ErrorAction SilentlyContinue
+    Remove-Item Env:ANTIGRAVITY_BIN -ErrorAction SilentlyContinue
+    Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:BRIDGE_BROWSER_ENDPOINT_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:CODEX_ALLOWED_ROOTS -ErrorAction SilentlyContinue
     Remove-Item Env:CODEX_ALLOW_ANY_FILE_DOWNLOAD -ErrorAction SilentlyContinue

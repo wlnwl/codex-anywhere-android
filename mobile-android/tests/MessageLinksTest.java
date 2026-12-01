@@ -1,9 +1,9 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 /** Standalone JVM coverage for link rendering and destination validation. */
 public final class MessageLinksTest {
     public static void main(String[] args) {
-        String apk = "https://downloads.example:8443/CodexAnywhere.apk?release=0.6.8";
+        String apk = "https://downloads.example:8443/AIAnywhere.apk?release=0.7.0";
         MessageLinks.Rendered links = MessageLinks.render("[下载 APK](" + apk + ") 或复制 " + apk + "。");
         same("下载 APK 或复制 " + apk + "。", links.text);
         same(2, links.links.size());

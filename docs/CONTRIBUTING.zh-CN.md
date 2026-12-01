@@ -4,8 +4,8 @@
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](release-0.4.5.zh-CN.md) · [文档索引](README.zh-CN.md)
 
-感谢你帮助改进 Codex Anywhere。请让改动始终服务于项目定位：面向单用户、自托管场景，通过手机 Web
-连接运行于用户自有执行节点的 Codex。
+感谢你帮助改进 AI Anywhere。请让改动始终服务于项目定位：面向单用户、自托管场景，通过手机 Web 与 Android
+连接运行于用户自有执行节点的 Codex 与 Antigravity。
 
 ## 开始开发
 

@@ -6,6 +6,7 @@ import type { FileUploadManager } from './file-uploads.js';
 import type { BrowserSessionBroker } from '../browser-control/session-broker.js';
 import type { AccountControls } from './account-controls.js';
 import type { PhoneShell } from './phone-shell.js';
+import type { DotBridge } from './dot-bridge.js';
 import { SESSION_STATUS_MAX_AGE_MS, type SessionStatusSnapshot } from '../shared/session-status.js';
 import {
   mergeDesktopSessionStatuses,
@@ -72,6 +73,7 @@ type DesktopGateway = {
 type Dependencies = {
   accounts?: Pick<AccountControls, 'dispatch'>;
   phoneShell?: Pick<PhoneShell, 'dispatch'>;
+  dot?: Pick<DotBridge, 'send' | 'read'>;
   onSessionStatuses?(snapshot: SessionStatusSnapshot): void;
   watchDesktopNotifications?(target: { clientId: string; channelId: string }, payload: Payload): unknown;
   browser?: BrowserSessionBroker;
@@ -89,6 +91,9 @@ type Dependencies = {
   };
   deviceId: string;
   deviceLabel?: string;
+  agent?: 'codex' | 'antigravity';
+  allowedRoots?: string[];
+  agentStatus?: () => Record<string, any> | undefined;
   mode?: 'desktop' | 'headless';
   networkAccess?: boolean;
   allowFullAccess?: boolean;
@@ -121,7 +126,7 @@ async function headerModelCatalog(codex: CodexGateway) {
 
 export function createRequestHandler({
   codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, browser, accounts,
-  phoneShell,
+  phoneShell, dot, agent, allowedRoots, agentStatus,
   deviceLabel = deviceId, mode = desktop ? 'desktop' : 'headless',
   networkAccess = false, allowFullAccess = false, onSessionStatuses, watchDesktopNotifications,
 }: Dependencies) {
@@ -157,7 +162,8 @@ export function createRequestHandler({
     try {
       const run = () => dispatchAction({
         action, payload, requestId, clientId, clientDeviceId, clientChannelId,
-        codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell,
+        codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell, dot,
+        agent, allowedRoots, agentStatus,
         networkAccess, allowFullAccess, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
       });
       const data = await (MEASURED_ACTIONS.has(action) ? measureOperation(action, run) : run());
@@ -170,7 +176,8 @@ export function createRequestHandler({
 
 async function dispatchAction({
   action, payload, requestId, clientId, clientDeviceId, clientChannelId,
-  codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell,
+  codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell, dot,
+  agent, allowedRoots, agentStatus,
   networkAccess, allowFullAccess, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
 }: DispatchContext) {
   const managedSession = mode === 'desktop'
@@ -191,6 +198,13 @@ async function dispatchAction({
     return accounts.dispatch(action, payload, clientDeviceId);
   }
   if (action === 'connector.diagnostics') return { operations: operationMetrics() };
+  if (action === 'dot.send' || action === 'dot.read') {
+    if (!dot) throw new Error('dot_disabled');
+    if (!clientDeviceId || !clientChannelId) throw new Error('dot_device_required');
+    return action === 'dot.send'
+      ? dot.send(clientDeviceId, payload.text, payload.clientRequestId)
+      : dot.read(clientDeviceId, payload.requestId);
+  }
   if (action.startsWith('browser.')) {
     if (!browser) throw new Error('browser_control_not_enabled_on_connector');
     if (!clientId || !clientDeviceId) throw new Error('browser_authenticated_device_required');
@@ -213,15 +227,20 @@ async function dispatchAction({
   if (action === 'connector.status') {
     const desktopState = mode === 'desktop' ? await desktop?.getCapabilities?.() : undefined;
     const supports = (...tools: string[]) => desktopState?.available === true && tools.every(tool => desktopState.tools.includes(tool));
+    const agentDetails = agent === 'antigravity' ? agentStatus?.() : undefined;
     return {
       deviceId,
       deviceLabel,
       mode,
+      ...(agent === 'antigravity' ? { agent: 'antigravity', agentLabel: 'Antigravity', ...(agentDetails ? { agentDetails } : {}) } : {}),
+      ...(allowedRoots?.length ? { allowedRoots } : {}),
       platform: process.platform,
       codexOnline: Boolean(codex.child),
       ...(mode === 'desktop' ? { desktopOnline: desktopState?.available === true, desktopTools: desktopState?.tools || [], desktopInputOnline: desktopState?.inputAvailable === true } : {}),
       activeTurn: codex.activeTurns.size > 0,
       capabilities: { sessionDelete: mode === 'headless', networkAccess, fullAccess: allowFullAccess,
+        ...(agent === 'antigravity' ? { antigravity: true, accountControl: false, turnSteer: false, ...(attachments.nativeInput ? { nativeImages: true } : {}) } : {}),
+        ...(dot && clientDeviceId && clientChannelId ? { dot: true } : {}),
         ...(mode === 'desktop' && desktop?.controls && desktopState?.inputAvailable ? { desktopNativeState: true, desktopNativeImages: Boolean(attachments.nativeInput) } : {}),
         ...(mode === 'desktop' && codex.startLegacyTurn && desktop?.nativeInputMissing && desktop.assertLegacySessionIdle
           && desktopState?.inputMissing === true && supports('read_thread') ? { legacySessionAppServer: true } : {}),
@@ -438,7 +457,7 @@ async function dispatchAction({
   }
   if (action === 'turn.start') {
     const { edit: _edit, ...input } = payload;
-    return startTurn({ codex, desktop, mode, payload: input, clientId, requestId, browser, attachments, desktopModelSelections });
+    return startTurn({ codex, desktop, mode, agent, payload: input, clientId, requestId, browser, attachments, desktopModelSelections });
   }
   if (action === 'turn.steer') {
     return {
@@ -506,8 +525,8 @@ async function dispatchAction({
 }
 
 async function startTurn({
-  codex, desktop, mode, payload, clientId, requestId, browser, attachments, desktopModelSelections,
-}: Pick<DispatchContext, 'codex' | 'desktop' | 'mode' | 'payload' | 'clientId' | 'requestId' | 'browser' | 'attachments' | 'desktopModelSelections'>) {
+  codex, desktop, mode, agent, payload, clientId, requestId, browser, attachments, desktopModelSelections,
+}: Pick<DispatchContext, 'codex' | 'desktop' | 'mode' | 'agent' | 'payload' | 'clientId' | 'requestId' | 'browser' | 'attachments' | 'desktopModelSelections'>) {
   const threadId = String(payload.threadId || '').trim();
   const managedSession = Boolean(threadId && codex.ownsManagedSession?.(threadId));
   const selection = desktopModelSelections.get(threadId);
@@ -525,6 +544,9 @@ async function startTurn({
   }
   if (!threadId || mode === 'headless' || managedSession) {
     if (managedSession && payload.image) throw new Error('desktop_image_unsupported');
+    const imagePath = agent === 'antigravity' && payload.image && attachments.nativeInput
+      ? await attachments.nativeInput(payload.image)
+      : undefined;
     // A reloaded/reconnected browser may have missed turn.started. Resolve
     // delivery from the connector's ownership, never from browser hints.
     const active = threadId ? codex.getActiveTurn(threadId) : null;
@@ -533,7 +555,7 @@ async function startTurn({
     const result = await sendWithBrowserContext(browser, threadId, payload.text,
       (text) => steer
         ? codex.steerTurn({ ...payload, text, clientId, requestId })
-        : codex.startTurn({ ...payload, text, clientId, requestId }));
+        : codex.startTurn({ ...payload, text, clientId, requestId, ...(imagePath ? { imagePath } : {}) }));
     return { ...result, delivery: 'appServer',
       ...(mode === 'desktop' && typeof result.threadId === 'string' && codex.ownsManagedSession?.(result.threadId)
         ? { executionRoute: 'appServer' } : {}) };

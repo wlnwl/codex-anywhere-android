@@ -379,6 +379,6 @@ function shortHash(value: string) {
 }
 
 function defaultAuditPath() {
-  const base = process.env.LOCALAPPDATA || join(tmpdir(), 'personal-codex-bridge');
-  return join(base, 'PersonalCodexBridge', 'download-audit.jsonl');
+  const base = process.env.LOCALAPPDATA || join(tmpdir(), 'aianywhere');
+  return join(base, 'AIAnywhere', 'download-audit.jsonl');
 }

@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import android.Manifest;
 import android.app.Activity;
@@ -25,9 +25,9 @@ import org.json.JSONObject;
 
 /** Local system notifications for events from the paired device's secure channel. */
 final class TaskNotifications {
-    static final String OPEN_ACTION = "local.codex.anywhere.OPEN_TASK_NOTIFICATION";
+    static final String OPEN_ACTION = "local.ai.anywhere.OPEN_TASK_NOTIFICATION";
     static final int PERMISSION_REQUEST = 62;
-    private static final String URI_SCHEME = "codex-anywhere-notification";
+    private static final String URI_SCHEME = "aianywhere-notification";
     private static final String RESULTS = "task_results_v1";
     private static final String ATTENTION = "task_attention_v1";
     private static final String DEVICES = "device_status_v1";
@@ -110,13 +110,18 @@ final class TaskNotifications {
     }
 
     void publish(String relay, String device, String thread, String eventId, String kind) {
+        publish(relay, device, thread, eventId, kind, "Codex");
+    }
+
+    void publish(String relay, String device, String thread, String eventId, String kind, String agentName) {
         if (!canNotify() || relay.isEmpty() || device.isEmpty() || eventId.isEmpty()) return;
+        String label = agentName == null || agentName.trim().isEmpty() ? "Codex" : agentName.trim();
         final String title, message, channel;
         switch (kind) {
-            case "completed": title = "Codex 任务已完成"; message = "打开应用查看结果"; channel = RESULTS; break;
-            case "failed": title = "Codex 任务未完成"; message = "打开应用查看失败原因"; channel = RESULTS; break;
-            case "approval": title = "Codex 正在等待审批"; message = "打开应用查看并处理"; channel = ATTENTION; break;
-            case "input": title = "Codex 正在等待输入"; message = "打开应用查看并回复"; channel = ATTENTION; break;
+            case "completed": title = label + " 任务已完成"; message = "打开应用查看结果"; channel = RESULTS; break;
+            case "failed": title = label + " 任务未完成"; message = "打开应用查看失败原因"; channel = RESULTS; break;
+            case "approval": title = label + " 正在等待审批"; message = "打开应用查看并处理"; channel = ATTENTION; break;
+            case "input": title = label + " 正在等待输入"; message = "打开应用查看并回复"; channel = ATTENTION; break;
             case "offline": title = "电脑已离线"; message = "打开应用查看连接状态"; channel = DEVICES; break;
             default: return;
         }
@@ -170,7 +175,7 @@ final class TaskNotifications {
         for (String evicted : evictedGroups) if (!retainedGroups.contains(evicted)) manager.cancel(evicted, NOTIFICATION_ID);
 
         try {
-            Notification summary = base(DEVICES, group, tap).setContentTitle("Codex Anywhere")
+            Notification summary = base(DEVICES, group, tap).setContentTitle("AI Anywhere")
                     .setContentText("打开应用查看任务动态").setGroupSummary(true).setAutoCancel(true)
                     .setOnlyAlertOnce(true).build();
             manager.notify(group, NOTIFICATION_ID, summary);

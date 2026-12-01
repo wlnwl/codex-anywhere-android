@@ -15,7 +15,12 @@ else {
 }
 $starterPath = Join-Path $PSScriptRoot 'start-connector.ps1'
 $connectorPath = Join-Path $projectRoot 'build\connector\index.js'
-$mutex = [Threading.Mutex]::new($false, 'Local\CodexAnywhereConnectorWatchdog')
+$resolvedConfig = if ($ConfigPath) { [IO.Path]::GetFullPath($ConfigPath) } else { '' }
+$mutexSuffix = if ($resolvedConfig) {
+    $hashBytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($resolvedConfig.ToLowerInvariant()))
+    '-' + ([BitConverter]::ToString($hashBytes) -replace '-', '').Substring(0, 12)
+} else { '' }
+$mutex = [Threading.Mutex]::new($false, "Local\AIAnywhereConnectorWatchdog$mutexSuffix")
 $ownsMutex = $false
 
 try {
@@ -24,10 +29,12 @@ try {
 
     while ($true) {
         & $starterPath -ProjectRoot $projectRoot -ConfigPath $ConfigPath
+        $marker = if ($resolvedConfig) { "--config `"$resolvedConfig`"" } else { '' }
         $connector = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
             Where-Object {
                 $_.CommandLine -and
-                $_.CommandLine.IndexOf($connectorPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
+                $_.CommandLine.IndexOf($connectorPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                ($(if ($marker) { $_.CommandLine.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0 } else { $_.CommandLine.IndexOf('--config', [StringComparison]::OrdinalIgnoreCase) -lt 0 }))
             } |
             Select-Object -First 1
         if ($connector) {

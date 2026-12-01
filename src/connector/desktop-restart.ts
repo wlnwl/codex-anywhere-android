@@ -95,7 +95,7 @@ export class DesktopRestarter {
     stateDirectory?: string; now?: () => number } = {}) {
     this.platform = options.platform ?? process.platform;
     this.runner = options.runner ?? powerShellRestartRunner;
-    this.stateDirectory = resolve(options.stateDirectory || join(homedir(), '.codex-anywhere', 'desktop-restarts'));
+    this.stateDirectory = resolve(options.stateDirectory || join(homedir(), '.aianywhere', 'desktop-restarts'));
     this.now = options.now || Date.now;
   }
 

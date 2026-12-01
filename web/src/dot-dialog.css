@@ -1,0 +1,110 @@
+.dot-dialog:not([open]) { display: none; }
+
+.dot-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  margin: auto;
+  padding: 0;
+  max-height: min(720px, calc(100dvh - 36px));
+  color: var(--appearance-text, #e7effa);
+}
+
+.dot-dialog::backdrop { background: rgba(3, 8, 16, .7); }
+
+.dot-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.dot-dialog-head p,
+.dot-dialog-status {
+  margin: 0;
+  color: var(--appearance-muted, #a0aec3);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.dot-dialog-head p { margin-top: 6px; }
+
+.dot-dialog-head button {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--appearance-border, #303b4e);
+  border-radius: 9px;
+  color: var(--appearance-text, #c4d0e1);
+  background: var(--appearance-control, #141c29);
+  font-size: 20px;
+}
+
+.dot-dialog-transcript {
+  min-height: 56px;
+  overflow-x: hidden;
+  align-content: start;
+  overscroll-behavior: contain;
+}
+
+.dot-task { display: grid; min-width: 0; gap: 8px; }
+
+.dot-task-message {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--appearance-border, #2b3547);
+  border-radius: 12px;
+  background: var(--appearance-surface, #111824);
+}
+
+.dot-task-prompt { background: var(--appearance-control, #141c29); }
+
+.dot-task-message strong,
+.dot-dialog-form label { font-size: 12px; }
+
+.dot-task-message p {
+  margin: 4px 0 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dot-dialog-form {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--appearance-border, #252f40);
+}
+
+.dot-dialog-form > textarea {
+  width: 100%;
+  min-height: 72px;
+  max-height: min(28dvh, 220px);
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--appearance-border, #303b4e);
+  border-radius: 10px;
+  background: var(--appearance-field, #0a101a);
+  color: var(--appearance-text, #edf3fc);
+  font: inherit;
+}
+
+.dot-dialog-actions {
+  border: 0;
+  padding: 0;
+}
+
+@media (max-width: 768px) {
+  .dot-dialog[open] {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+    margin: 0;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .dot-dialog-form { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .dot-dialog-form > textarea { font-size: 16px; }
+}

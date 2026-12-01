@@ -10,7 +10,7 @@ Use the latest tagged release or current `main`, and keep the browser, relay, an
 revision. The protocol is strict and intentionally has no plaintext, missing-capability, or older-version
 fallback.
 
-Codex Anywhere is designed for one trusted user. It is not a multi-tenant identity service.
+AI Anywhere is designed for one trusted user. It is not a multi-tenant identity service.
 
 ## Desktop task isolation
 
@@ -175,7 +175,7 @@ Direct `ws://` is supported and application frames remain encrypted, but HTTP/WS
 delivery, pairing, metadata, or availability from the network. Prefer WSS, a VPN, or a secure tunnel on
 untrusted networks.
 
-Codex Anywhere does not defend against a harmful Codex action that the user approves, and it does not
+AI Anywhere does not defend against a harmful Codex or agent action that the user approves, and it does not
 replace Codex permission review.
 
 ## Deployment baseline
@@ -183,8 +183,7 @@ replace Codex permission review.
 - Keep the reference port bound to ECS loopback and publish it through a maintained ingress or private
   network. Use SSH keys, patch the host, and restrict firewall rules.
 - Keep `.env` and the device-registry volume private. Back them up only when the backup is encrypted.
-- Keep `/etc/codex-anywhere/connector.env`, the Linux connector identity, the service account's Codex
-  credentials, and its workspace roots private. Do not use the whole home directory as an allowed root.
+- Keep `/etc/aianywhere/connector.env` (and any Antigravity `/etc/aianywhere/antigravity/connector.env`), the Linux connector identity, the service account's agent credentials, and its workspace roots private. Do not use the whole home directory as an allowed root.
 - Set `BRIDGE_TRUST_PROXY=1` only when a trusted proxy is the sole ingress and overwrites `X-Real-IP`.
 - Disable proxy access logs or retain them briefly; relay container logs are size-bounded by default.
 - Approve only a request you just initiated. Revoke lost, retired, or unexpected devices.

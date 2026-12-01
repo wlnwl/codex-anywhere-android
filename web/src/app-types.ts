@@ -37,13 +37,18 @@ export type ModelConfigDraft = Pick<SessionModelConfig, 'model' | 'reasoningEffo
 export type ConnectorStatus = {
   deviceId: string;
   deviceLabel: string;
+  agent?: 'codex' | 'antigravity';
+  agentLabel?: string;
+  allowedRoots?: string[];
+  agentDetails?: { tier?: { id?: string; name?: string } | null; agentInfo?: { name?: string; version?: string } | null };
   mode: 'desktop' | 'headless';
   platform: string;
   codexOnline: boolean;
   activeTurn: boolean;
   capabilities: { networkAccess: boolean; fullAccess: boolean; fileUpload?: boolean; sessionArchive?: boolean; sessionDelete?: boolean;
     sessionArchivePendingApproval?: boolean; sessionRestore?: boolean; desktopNativeImages?: boolean; desktopNativeState?: boolean;
-    legacySessionAppServer?: boolean };
+    legacySessionAppServer?: boolean; dot?: boolean; antigravity?: boolean; accountControl?: boolean; turnSteer?: boolean;
+    nativeImages?: boolean };
 };
 export type SessionPermissionConfig = {
   mode: PermissionMode | 'custom';

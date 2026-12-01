@@ -114,7 +114,8 @@ export class BridgeRequestManager {
         pending.timer = setTimeout(() => {
           pending.reject(Object.assign(
             new Error(mayUseDesktopTextTool(frame) ? 'desktop_delivery_unknown'
-              : action === 'turn.start' ? 'turn_start_timeout' : 'request_timeout'),
+              : action === 'dot.send' ? 'dot_delivery_unknown'
+                : action === 'turn.start' ? 'turn_start_timeout' : 'request_timeout'),
             { timeoutMs },
           ));
         }, timeoutMs);
@@ -154,6 +155,7 @@ export class BridgeRequestManager {
     // a restarted connector that cannot deduplicate the original submission.
     for (const pending of this.pending.values()) {
       if (mayUseDesktopTextTool(pending.frame)) pending.reject(new Error('desktop_delivery_unknown'));
+      else if (pending.frame.action === 'dot.send') pending.reject(new Error('dot_delivery_unknown'));
     }
   }
 

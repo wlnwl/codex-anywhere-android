@@ -1,6 +1,6 @@
 import { createServer } from 'node:net';
 
-const DEFAULT_LOCK_NAME = `PersonalCodexBridgeConnector-${process.env.USERNAME || 'current-user'}`;
+const DEFAULT_LOCK_NAME = `AIAnywhereConnector-${process.env.USERNAME || 'current-user'}`;
 
 export type ConnectorInstanceLock = { pipePath: string | null; close(): Promise<void> };
 

@@ -4,7 +4,7 @@
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](../docs/release-0.4.5.zh-CN.md) · [文档索引](../docs/README.zh-CN.md)
 
-此插件是 Codex Anywhere 的**实验性附加特性**，默认关闭，需要单独构建、安装并显式配置
+此插件是 AI Anywhere 的**实验性附加特性**，默认关闭，需要单独构建、安装并显式配置
 Relay；页面控制还需配置 Connector 和 MCP。日常会话功能无需安装此插件；其配置、交互和兼容性仍可能调整。
 
 在侧栏聊天中选择运行环境（PC、ECS 或其他已连接节点）和**已有 Session** → 点击「授权当前页」。
@@ -96,13 +96,13 @@ Chrome 可能在操作期间显示调试提示。扩展只连接已授权的标�
 
 2. 在每个希望被选中的 Connector 主机上设置 `BRIDGE_BROWSER_ENDPOINT_FILE`，值为**绝对路径**，
    位于该运行用户的私有状态目录，不能在仓库、网站静态目录或共享目录下。例如 Windows
-   `C:\Users\YOUR_USER\.codex-anywhere\browser-pc.json`；Linux
-   `/home/YOUR_USER/.codex-anywhere/browser-ecs.json`。Windows 目录 ACL 必须仅允许运行用户及管理员。
+   `C:\Users\YOUR_USER\.aianywhere\browser-pc.json`；Linux
+   `/home/YOUR_USER/.aianywhere/browser-ecs.json`。Windows 目录 ACL 必须仅允许运行用户及管理员。
    使用此配置启动该分支 Connector；文件由 Connector 创建，含本机 IPC 端口和随机凭证，不得分享。
    不设置变量时浏览器工具功能关闭，不影响原来的会话功能。
 
    使用 Windows 登录启动器时，在私有 `connector.json` 中持久配置 `browserEndpointFile` 为上述绝对路径，
-   重启后会自动恢复该设置。若 `.codex-anywhere` 目录存在额外读取权限，应创建仅运行用户和管理员可读的
+   重启后会自动恢复该设置。若 `.aianywhere` 目录存在额外读取权限，应创建仅运行用户和管理员可读的
    私有子目录保存端点文件，不要将 IPC 凭证暴露给其他本机用户。
 
 3. 用与该 Connector 相同的 OS 用户，在该节点的 Codex 配置中注册标准 stdio MCP。路径必须替换为实际绝对路径：
@@ -114,7 +114,7 @@ Chrome 可能在操作期间显示调试提示。扩展只连接已授权的标�
    Windows 示例（`node` 应可由 Desktop 找到，否则写 Node 的绝对路径）：
 
    ```powershell
-   codex mcp add anywhere_browser -- node "D:\project\codex-anywhere\build\browser-control\mcp-server.js" "C:\Users\YOUR_USER\.codex-anywhere\browser-pc.json"
+   codex mcp add anywhere_browser -- node "D:\project\aianywhere\build\browser-control\mcp-server.js" "C:\Users\YOUR_USER\.aianywhere\browser-pc.json"
    ```
 
    确认 `codex mcp list` 中存在此工具；重新加载 Codex 的 MCP 配置。Desktop 可能需要在任务空闲时重启应用。

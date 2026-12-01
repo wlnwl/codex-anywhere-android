@@ -4,8 +4,8 @@ English | [简体中文](deployment.zh-CN.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](release-0.4.5.md) · [Documentation index](README.md)
 
-Codex Anywhere uses a small Linux relay as the meeting point for a browser and one or more Codex connector
-nodes. Codex, projects, attachments, and generated files remain on the selected node. Every connector makes
+AI Anywhere uses a small Linux relay as the meeting point for a browser/Android app and one or more connector
+nodes (Codex or Antigravity). Agent runtimes, projects, attachments, and generated files remain on the selected node. Every connector makes
 an outbound connection only, so a personal computer needs neither a public IP nor a home-network inbound
 rule. The relay host can also run a headless connector for 7×24 work.
 
@@ -118,7 +118,7 @@ $connectorToken = Read-Host 'Connector token' -AsSecureString
 ```
 
 Use the actual `ws://` or `wss://` endpoint. Windows protects the connector secret and device private key
-with current-user DPAPI, stores configuration in `%USERPROFILE%\.codex-anywhere`, and keeps one connector
+with current-user DPAPI, stores configuration in `%USERPROFILE%\.aianywhere` (migrating automatically from older `~/.codex-anywhere` installs), and keeps one connector
 alive through a current-user background task. If Task Scheduler is unavailable, installation falls back
 to a login shortcut.
 
@@ -181,8 +181,8 @@ that other account. Ensure Node/npm/Codex executables are accessible to both the
 systemd does not source interactive shell or nvm startup files.
 
 `--enable-network` is optional; use it only when Codex on that node should be allowed to request network
-access. The installer writes a mode-0600 environment file under `/etc/codex-anywhere`, stores the connector
-device identity under the service user's `~/.codex-anywhere`, installs a hardened systemd service, and
+access. The installer writes a mode-0600 environment file under `/etc/aianywhere`, stores the connector
+device identity under the service user's `~/.aianywhere`, installs a hardened systemd service, and
 starts it. For a different relay host, provide `BRIDGE_CONNECTOR_TOKEN` privately in the installer process
 environment and set `--bridge-url wss://codex.example.com/ws`.
 
@@ -193,8 +193,8 @@ file: supply the full route, roots and permission options again instead of assum
 Inspect the service without exposing its environment file:
 
 ```bash
-systemctl status codex-anywhere-connector --no-pager
-journalctl -u codex-anywhere-connector -n 50 --no-pager
+systemctl status aianywhere-connector --no-pager
+journalctl -u aianywhere-connector -n 50 --no-pager
 ```
 
 ## 3. Approve the connector and pair a browser
@@ -253,6 +253,94 @@ When multiple connectors are approved, open the sidebar, switch execution enviro
 the top-bar badge, session list, remembered workspace, and online state change together. Start one harmless
 session on each node and confirm that returning to the other node never mixes their history or files. Also
 verify that the public URL uses the intended transport and that `ECS-IP:3300` is unreachable externally.
+
+## Optional: connect your Dot
+
+The Web **Dot** entry sends text to your existing ChatGPT Dot via a self-hosted `dots-bridge`. It is
+enabled per connector; the Codex session list and model settings are unchanged.
+
+1. Set up [`dots-bridge` at revision `46010a7`](https://github.com/uezo/dots-bridge/tree/46010a7bd840ae673cccf432d321e53732243152#-quick-start).
+   Follow its OAuth custom MCP server setup in ChatGPT and ask your Dot to subscribe to
+   `app.message.created` for the chosen channel. The Dot must call `report_progress` and
+   `reply_to_app` to return progress and the final reply respectively. Verify that the subscription
+   actually exists; connecting the plugin alone does not subscribe it. Availability depends on your
+   account and workspace's [MCP Events permissions](https://developers.openai.com/plugins/build/mcp-events#before-you-start).
+2. Add the following to the **Connector** process environment (`/etc/aianywhere/connector.env`
+   on Linux; supply them to the process that starts the Connector on Windows):
+
+   ```dotenv
+   DOTS_BRIDGE_URL=http://127.0.0.1:8765
+   DOTS_BRIDGE_API_KEY=<dots-bridge application API key>
+   DOTS_BRIDGE_CHANNEL=default
+   ```
+
+   The URL is the main bridge API base, reachable from the Connector over loopback HTTP or HTTPS.
+   Do not use the optional OpenAI-compatible port or the `/mcp` path here. The key is the bridge's
+   application API key, not its owner key, an OpenAI API key or a ChatGPT session credential. Keep it
+   in private Connector configuration; it is not a Relay or browser setting. Keep the application
+   API on loopback when both services share a host. Use an authenticated HTTPS MCP endpoint for Dot
+   and grant access to this Connector only to clients you trust to submit work to your Dot.
+3. Build and restart the updated Connector while idle, and refresh the updated Web client. Select that
+   Connector, open **Dot**, and send a harmless test message. Verify that Dot received it and that a
+   final reply appears in the Web panel. Delivery is asynchronous: an accepted request is not evidence
+   that Dot replied. Progress appears only when Dot explicitly reports it.
+
+The integration does not import your existing Dot chats or stream individual tokens. Dot's existing
+account permissions and approvals still apply.
+
+## Optional: connect an Antigravity node
+
+The Connector can also bridge a signed-in local [Antigravity CLI (`agy`)](https://antigravity.google)
+runtime via `agy acp`, sharing the same self-hosted Relay, Web UI, and Android client as an
+independent selectable device (`agent: 'antigravity'`). Antigravity and Codex connectors can run
+side by side on the same machine because their configuration, state, scheduled task/systemd unit,
+and named-pipe/watchdog locks are isolated per agent.
+
+### Windows Antigravity connector
+
+Verify `agy --version` and sign in on the target Windows account, then install with `-Agent antigravity`:
+
+```powershell
+$connectorToken = Read-Host 'Connector token' -AsSecureString
+.\scripts\install-connector.ps1 `
+  -Agent antigravity `
+  -ConnectorToken $connectorToken `
+  -BridgeUrl 'wss://codex.example.com/ws' `
+  -DeviceId 'antigravity-pc' `
+  -DeviceLabel 'Antigravity · PC' `
+  -AllowedRoots 'D:\project'
+```
+
+Windows stores Antigravity connector config, DPAPI credentials, and session metadata under
+`%USERPROFILE%\.aianywhere\antigravity`, and registers a separate `AI Anywhere Antigravity Connector`
+background task. Specify `-AntigravityBin` or `-AntigravityAppDataDir` only when using a non-default
+`agy.exe` path or Antigravity state directory.
+
+### Linux / ECS Antigravity connector
+
+Install `agy` for the target service account and sign in, then install with `--agent antigravity`:
+
+```bash
+./scripts/install-linux-connector.sh \
+  --agent antigravity \
+  --user <account> \
+  --label 'ECS · Antigravity' \
+  --allowed-root /path/to/workspaces
+```
+
+This writes `/etc/aianywhere/antigravity/connector.env`, `~/.aianywhere/antigravity`, and a dedicated
+`aianywhere-antigravity-connector` systemd unit without touching an existing Codex connector.
+After starting, approve the new device on the Relay host with `./scripts/relay.sh approve`.
+
+### Antigravity behavior differences
+
+- **Delivery & controls**: Runs in headless `agy acp` mode with session list/history replay,
+  streaming output, inline diffs, permission modes (`ask` / `auto` / opt-in `full`), interactive
+  tool approval prompts, model and thinking-level switching, image prompt attachments, and session
+  deletion (`agy conversations clean`).
+- **Mid-turn steering & account controls**: Turning steering (`turn.steer`) and OpenAI Codex account
+  switching are disabled on Antigravity nodes; use **Stop** (`session/cancel`) to interrupt an
+  in-flight turn before sending a follow-up, and check Antigravity status/tier from the top-bar badge.
 
 ## Operate and update
 
@@ -324,7 +412,7 @@ Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
 
 When pinning a release, replace the first step with that tag's fetch/checkout. Preserve Windows configuration
 and DPAPI identity. Check `relay.sh devices` afterward; startup errors are in
-`%USERPROFILE%\.codex-anywhere\last-start-error.log`. Do not stop Codex Desktop.
+`%USERPROFILE%\.aianywhere\last-start-error.log`. Do not stop Codex Desktop.
 
 New Windows chats created from Web start and continue through the connector's Codex app-server. If the native input pipe is confirmed missing, an older chat can also continue through app-server using the ordinary Send button. The connector first checks that the old chat is idle and then acquires its writer before dispatching the message. If Desktop still holds the writer, the draft remains available. The connector records the original chat ID on the PC, so later messages still go to app-server after a browser reconnect or connector restart.
 
@@ -348,8 +436,8 @@ A warning that a message may have arrived means the submission outcome is uncert
 | --- | --- |
 | Code/image/project | `git rev-parse HEAD`, image ID of `docker compose ps -q bridge`, an image export via `docker image save`, and the actual Compose project name |
 | Relay private state | `.env`, actual Compose configuration and `/data` in the `bridge-state` volume, including registry/activity records |
-| Linux Connector | `/etc/codex-anywhere/connector.env`, systemd unit, service user's `~/.codex-anywhere`, Codex configuration/authentication/sessions |
-| Windows Connector | Current user's `%USERPROFILE%\.codex-anywhere`; DPAPI files cannot simply be moved to a different user/computer |
+| Linux Connector | `/etc/aianywhere/connector.env`, systemd unit, service user's `~/.aianywhere`, agent configuration/authentication/sessions |
+| Windows Connector | Current user's `%USERPROFILE%\.aianywhere`; DPAPI files cannot simply be moved to a different user/computer |
 | Ingress and business files | Nginx configuration, certificates/renewal, each node's workspaces, attachments and generated files |
 
 Take consistent private backups while tasks and registrations are idle; retain a protected off-host copy.
@@ -663,7 +751,7 @@ docker compose logs --tail 100 bridge
 tail -n 100 /var/log/nginx/codex-bridge-error.log
 /snap/bin/certbot certificates
 # Only if the ECS Connector is installed:
-systemctl status codex-anywhere-connector.service --no-pager
+systemctl status aianywhere-connector.service --no-pager
 ```
 
 For a public HTTPS timeout, check DNS and ingress ports. For 502, check Relay's local health endpoint.

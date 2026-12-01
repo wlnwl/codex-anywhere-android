@@ -221,7 +221,7 @@ export class CodexAppServer extends EventEmitter {
     ));
     try {
       await this.rpcRaw('initialize', {
-        clientInfo: { name: 'codex-anywhere', version: PACKAGE_VERSION },
+        clientInfo: { name: 'aianywhere', version: PACKAGE_VERSION },
         capabilities: { experimentalApi: true },
       });
     } catch (error) {

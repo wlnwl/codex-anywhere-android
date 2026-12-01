@@ -1,10 +1,10 @@
-# Codex Anywhere
+# AI Anywhere
 
 English | [简体中文](README.zh-CN.md)
 
-This distribution adds a native Android client and Codex account controls for Android and Web to the MIT-licensed Codex Anywhere upstream project. The upstream Web and relay documentation below refers to v0.4.5. [Upstream project](https://github.com/gaotong132/codex-anywhere)
+AI Anywhere builds on the MIT-licensed Codex Anywhere upstream project ([Upstream project](https://github.com/gaotong132/codex-anywhere)), adding **Antigravity (`agy acp`)** backend support alongside **Codex**, a standalone **AI Anywhere Android `0.7.0`** app (`local.ai.anywhere`), and Codex account controls. The upstream Web and relay documentation below corresponds to v0.4.5.
 
-[Download Android APK v0.6.11](https://github.com/wlnwl/codex-anywhere-android/releases/download/android-v0.6.11/CodexAnywhere-0.6.11.apk) · [Release notes](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.6.11) · [Android setup and build](mobile-android/README.md)
+[Android setup and build (`AIAnywhere-0.7.0.apk`)](mobile-android/README.md) · [Deployment guide](docs/deployment.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](docs/release-0.4.5.md) · [Documentation index](docs/README.md)
 
@@ -14,15 +14,15 @@ Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](docs/release-
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <p align="center">
-  <img src="docs/assets/readme-hero.png" alt="Codex Anywhere lets a mobile browser follow Codex work, preview linked source files, and continue sessions running on your own computer" width="100%">
+  <img src="docs/assets/readme-hero.png" alt="AI Anywhere lets a mobile browser follow Codex and Antigravity work, preview linked source files, and continue sessions running on your own computer" width="100%">
 </p>
 
-Codex Anywhere is a single-user, self-hosted Web bridge for Codex sessions on your own execution nodes.
+AI Anywhere is a single-user, self-hosted Web and Android bridge for Codex and Antigravity (`agy acp`) sessions on your own execution nodes.
 Follow work from a phone, continue a task, send images, preview linked source files, and bring generated
-files back without exposing a personal computer to the public internet. Codex and project files remain on
+files back without exposing a personal computer to the public internet. Agent runtimes and project files remain on
 the selected connector node; a small relay you control provides the remote meeting point.
 
-Codex Anywhere is designed for personal use, with conversations stored on your execution nodes.
+AI Anywhere is designed for personal use, with conversations stored on your execution nodes.
 It does not provide multi-user hosting, a general remote shell or automatic session forks.
 
 > [!IMPORTANT]
@@ -41,10 +41,11 @@ Open **More actions → Appearance** on Android, or use the sun and moon switch 
 
 Account management requires the connector from this repository and a Codex version that supports the account and device-code APIs.
 
-The 0.6.11 APK uses the same signing key as the 0.6.10 APK distributed on GitHub and the self-hosted site. Older GitHub releases such as 0.6.3 use a separate signing key. If Android refuses an in-place update from a build signed with a different key, uninstall that build, install the public APK, and pair again. Uninstalling clears the app's local settings and device pairing.
+AI Anywhere `0.7.0` uses the independent Android package ID `local.ai.anywhere` (`AI Anywhere` / `AIAnywhere-0.7.0.apk`), so it installs alongside older `Codex Anywhere` (`local.codex.anywhere`) builds without overwriting them and pairs separately with your relay.
 
 ## What it does
 
+- **Send work to your Dot** — use a separate Web view on a configured connector to send text and receive progress and a final reply from your existing ChatGPT Dot. [Set up the optional Dot integration](docs/deployment.md#optional-connect-your-dot).
 - **Run sessions concurrently** — different ECS sessions can work at the same time, with independent messages,
   question answers, approvals and stopping. Each session keeps one active turn; text sent during that turn steers it.
 - **Switch execution environments** — connect multiple computers and ECS nodes with unique persistent device IDs and editable names.
@@ -108,7 +109,7 @@ The 0.6.11 APK uses the same signing key as the 0.6.10 APK distributed on GitHub
 ## Architecture
 
 <p align="center">
-  <img src="docs/assets/how-it-works.svg" alt="Codex Anywhere architecture: a mobile browser selects an outbound Windows or headless ECS connector through a self-hosted relay" width="100%">
+  <img src="docs/assets/how-it-works.svg" alt="AI Anywhere architecture: a mobile browser or Android client selects an outbound Codex or Antigravity connector through a self-hosted relay" width="100%">
 </p>
 
 ```text
@@ -141,12 +142,12 @@ background when cached; concurrent catalog, owner and session-list reads share w
 resume, Web cancels obsolete model requests and retries a transient read once with bounded deadlines.
 Native frames are assembled without repeatedly copying partial payloads. Authenticated
 `connector.diagnostics` returns bounded operation timings and error categories, without message content or credentials.
-Codex Anywhere does not implement ACP.
+Codex connectors run `codex app-server`; Antigravity connectors (`BRIDGE_AGENT=antigravity`) communicate over `agy acp` stdio JSON-RPC.
 
 ## Security at a glance
 
 <p align="center">
-  <img src="docs/assets/security-model.svg" alt="Codex Anywhere security model: layered device authentication, a self-hosted relay trust boundary, and Codex execution and files on the selected node" width="100%">
+  <img src="docs/assets/security-model.svg" alt="AI Anywhere security model: layered device authentication, a self-hosted relay trust boundary, and execution and files on the selected node" width="100%">
 </p>
 
 | Boundary | Current protection |
@@ -177,8 +178,8 @@ You need:
 Start the relay:
 
 ```bash
-git clone https://github.com/gaotong132/codex-anywhere.git
-cd codex-anywhere
+git clone https://github.com/wlnwl/codex-anywhere-android.git
+cd codex-anywhere-android
 ./scripts/relay.sh setup
 ```
 

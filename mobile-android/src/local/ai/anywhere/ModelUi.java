@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import android.view.View;
 import android.widget.Button;

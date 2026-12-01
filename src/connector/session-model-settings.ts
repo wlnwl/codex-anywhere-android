@@ -17,11 +17,13 @@ type StoredDocument = {
 export function connectorSessionModelSettingsPath(
   deviceId: string,
   environment: NodeJS.ProcessEnv = process.env,
+  stateDir?: string,
 ) {
   const configured = String(environment.BRIDGE_SESSION_MODEL_SETTINGS_FILE || '').trim();
   if (configured) return resolve(configured);
   const safeDeviceId = String(deviceId || 'connector').replace(/[^a-z0-9._-]/gi, '-').slice(0, 80);
-  return join(homedir(), '.codex-anywhere', `connector-${safeDeviceId}-model-settings.json`);
+  const baseDir = stateDir ? resolve(stateDir) : join(homedir(), '.aianywhere');
+  return join(baseDir, `connector-${safeDeviceId}-model-settings.json`);
 }
 
 export function loadSessionModelSettings(filePath?: string | null) {

@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import android.app.Activity;
 import android.graphics.Typeface;
@@ -324,7 +324,7 @@ final class LocalShellUi {
         Thread worker = new Thread(() -> {
             LocalShell.Result result = execution.run();
             activity.runOnUiThread(() -> complete(current, execution, probing, result));
-        }, "codex-phone-shell");
+        }, "aianywhere-phone-shell");
         worker.setDaemon(true);
         worker.start();
     }

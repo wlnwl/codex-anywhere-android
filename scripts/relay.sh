@@ -145,12 +145,15 @@ case "$command_name" in
     ensure_environment
     docker compose up -d --build
     wait_for_health
-    if command -v systemctl >/dev/null 2>&1 \
-      && systemctl is-enabled codex-anywhere-connector.service >/dev/null 2>&1; then
-      systemctl restart codex-anywhere-connector.service
-      systemctl is-active --quiet codex-anywhere-connector.service \
-        || die 'Relay updated, but the local headless connector did not restart.'
-      printf 'Headless connector restarted.\n'
+    if command -v systemctl >/dev/null 2>&1; then
+      for svc in aianywhere-connector.service aianywhere-antigravity-connector.service codex-anywhere-connector.service codex-anywhere-antigravity-connector.service; do
+        if systemctl is-enabled "$svc" >/dev/null 2>&1; then
+          systemctl restart "$svc"
+          systemctl is-active --quiet "$svc" \
+            || die "Relay updated, but $svc did not restart."
+          printf 'Headless connector restarted (%s).\n' "$svc"
+        fi
+      done
     fi
     ;;
   help|-h|--help)

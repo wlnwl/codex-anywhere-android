@@ -17,7 +17,7 @@ export function connectorManagedSessionsPath(
   const configured = String(environment.BRIDGE_MANAGED_SESSIONS_FILE || '').trim();
   if (configured) return resolve(configured);
   const key = createHash('sha256').update(normalizeAuthDeviceId(deviceId)).digest('hex');
-  return join(homedir(), '.codex-anywhere', `connector-managed-sessions-${key}.json`);
+  return join(homedir(), '.aianywhere', `connector-managed-sessions-${key}.json`);
 }
 
 function validId(value: unknown): value is string {

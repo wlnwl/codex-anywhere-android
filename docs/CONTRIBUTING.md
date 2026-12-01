@@ -4,8 +4,8 @@ English | [简体中文](CONTRIBUTING.zh-CN.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](release-0.4.5.md) · [Documentation index](README.md)
 
-Thanks for improving Codex Anywhere. Keep changes aligned with its purpose: a single-user, self-hosted
-mobile Web bridge for Codex running on the user's own execution nodes.
+Thanks for improving AI Anywhere. Keep changes aligned with its purpose: a single-user, self-hosted
+mobile Web & Android bridge for Codex and Antigravity running on the user's own execution nodes.
 
 ## Get started
 

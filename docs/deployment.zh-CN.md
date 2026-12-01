@@ -4,7 +4,7 @@
 
 文档对应 **v0.4.5（2026-10-22）** · [固定版本部署与升级](release-0.4.5.zh-CN.md) · [文档索引](README.zh-CN.md)
 
-Codex Anywhere 使用一台小型 Linux 转发服务作为浏览器与一个或多个 Codex 执行节点的会合点。Codex、
+AI Anywhere 使用一台小型 Linux 转发服务作为浏览器/Android 端与一个或多个执行节点（Codex 或 Antigravity）的会合点。Agent、
 项目、附件和生成文件都留在当前选择的节点；每个连接器只建立出站连接，因此个人电脑不需要公网 IP
 或家庭网络入站规则。转发主机也可以同时运行一个 7×24 无头连接器。
 
@@ -109,7 +109,7 @@ $connectorToken = Read-Host 'Connector token' -AsSecureString
 ```
 
 请换成实际的 `ws://` 或 `wss://` 地址。Windows 使用当前用户 DPAPI 保护连接器密钥和设备私钥，
-把配置保存在 `%USERPROFILE%\.codex-anywhere`，并通过当前用户后台任务保持一个连接器运行；任务计划
+把配置保存在 `%USERPROFILE%\.aianywhere`（升级安装会自动迁移旧 `~/.codex-anywhere` 配置），并通过当前用户后台任务保持一个连接器运行；任务计划
 程序不可用时会回退到登录快捷方式。
 
 新会话没有默认工作目录，需要在 Web 界面选择项目。`-AllowedRoots` 可选，默认只允许连接器仓库；
@@ -166,7 +166,7 @@ mkdir -p /root/codex-workspaces
 
 `--enable-network` 是可选项；只有该节点上的 Codex 确实需要申请网络访问时才启用。若还需要在 Web
 端选择“完全访问权限”，必须另外传入 `--allow-full-access`。安装器会在
-`/etc/codex-anywhere` 写入权限为 0600 的环境文件，在服务账号的 `~/.codex-anywhere` 保存连接器设备
+`/etc/aianywhere` 写入权限为 0600 的环境文件，在服务账号的 `~/.aianywhere` 保存连接器设备
 身份，安装经过约束的 systemd 服务并启动。连接到其他转发主机时，请在安装进程环境中私密提供
 `BRIDGE_CONNECTOR_TOKEN`，并设置 `--bridge-url wss://codex.example.com/ws`。
 
@@ -176,8 +176,8 @@ mkdir -p /root/codex-workspaces
 查看服务状态时不需要读取它的环境文件：
 
 ```bash
-systemctl status codex-anywhere-connector --no-pager
-journalctl -u codex-anywhere-connector -n 50 --no-pager
+systemctl status aianywhere-connector --no-pager
+journalctl -u aianywhere-connector -n 50 --no-pager
 ```
 
 ## 3. 批准连接器并配对浏览器
@@ -241,6 +241,86 @@ Desktop 自动附带的应用内浏览器上下文（包括 `external_browser_ta
 
 浏览器扩展是**实验性附加特性**，基础部署不需要它。需要时再按[扩展安装指南](../extension/README.zh-CN.md)
 构建、加载插件，配置精确扩展 Origin 白名单及节点 MCP；普通 Web 配对成功并不代表这些附加步骤也已完成。
+
+## 可选：接入你的 Dot
+
+网页版的 **Dot** 入口通过自托管的 `dots-bridge` 给你已有的 ChatGPT Dot 发送文字。此功能按连接器
+启用，原有 Codex 会话列表和模型设置不变。
+
+1. 按 [`dots-bridge` 上游说明（固定到 `46010a7`）](https://github.com/uezo/dots-bridge/tree/46010a7bd840ae673cccf432d321e53732243152#-quick-start)
+   部署桥接服务，在 ChatGPT 中以 OAuth 添加自定义 MCP 服务器，再让 Dot 订阅所选频道的
+   `app.message.created` 事件。Dot 需要调用 `report_progress` 汇报进度，用 `reply_to_app` 返回最终
+   答复。添加插件后还要确认订阅已建立。能否使用此功能取决于账号和工作区的
+   [MCP Events 权限](https://developers.openai.com/plugins/build/mcp-events#before-you-start)。
+2. 在 **Connector** 进程环境中添加以下设置。Linux 可编辑 `/etc/aianywhere/connector.env`；
+   Windows 则在启动连接器的进程环境中提供：
+
+   ```dotenv
+   DOTS_BRIDGE_URL=http://127.0.0.1:8765
+   DOTS_BRIDGE_API_KEY=<dots-bridge 应用 API 密钥>
+   DOTS_BRIDGE_CHANNEL=default
+   ```
+
+   地址应为连接器能访问的桥接主 API 基础地址，使用回环 HTTP 或 HTTPS。这里不使用可选的
+   OpenAI 兼容端口或 `/mcp` 路径。密钥使用桥接服务的应用 API 密钥，与 owner key、OpenAI API
+   密钥和 ChatGPT 登录凭证无关。密钥只保存在连接器私有配置中。同机运行时把应用 API 留在回环
+   地址，通过经过认证的 HTTPS MCP 端点连接 Dot。只允许你信任、可以向 Dot 派发任务的客户端
+   使用这个连接器。
+3. 等连接器空闲后构建并重启，刷新新版网页，选择已配置的连接器并打开 **Dot**。发送一条无害的
+   测试消息，确认 Dot 收到，而且最终答复出现在网页面板里。请求已接收只代表进入异步流程，
+   不代表 Dot 已经回复；进度由 Dot 主动回传。
+
+此入口不会导入原有 Dot 聊天，也不逐字输出回复。Dot 仍遵循 ChatGPT 中原有的权限与审批设置。
+
+## 可选：接入 Antigravity 节点
+
+除 Codex 外，Connector 也支持通过本地已登录的 Antigravity CLI（`agy acp`）接入同一套自托管 Relay、
+Web 端和 Android 客户端，并作为一个独立可选执行环境（`agent: 'antigravity'`）出现在设备列表中。
+Antigravity 与 Codex 连接器可同时运行在同一台主机上，两者的配置目录、设备身份、计划任务/systemd
+服务名称及进程互斥锁均相互隔离。
+
+### Windows 接入 Antigravity
+
+先确认目标 Windows 账号下 `agy --version` 可用并已完成登录，再使用 `-Agent antigravity` 安装：
+
+```powershell
+$connectorToken = Read-Host 'Connector token' -AsSecureString
+.\scripts\install-connector.ps1 `
+  -Agent antigravity `
+  -ConnectorToken $connectorToken `
+  -BridgeUrl 'wss://codex.example.com/ws' `
+  -DeviceId 'antigravity-pc' `
+  -DeviceLabel 'Antigravity · 电脑' `
+  -AllowedRoots 'D:\project'
+```
+
+Windows 会将该连接器的配置、DPAPI 凭据和本地会话元数据隔离存放在 `%USERPROFILE%\.aianywhere\antigravity`，
+并创建独立的后台任务 `AI Anywhere Antigravity Connector`。如需覆盖默认 `agy.exe` 或状态目录，
+可额外传入 `-AntigravityBin` 与 `-AntigravityAppDataDir`。
+
+### Linux / ECS 接入 Antigravity
+
+在目标服务账号下安装并登录 `agy` CLI 后，使用 `--agent antigravity` 安装独立服务：
+
+```bash
+./scripts/install-linux-connector.sh \
+  --agent antigravity \
+  --user <account> \
+  --label 'ECS · Antigravity' \
+  --allowed-root /path/to/workspaces
+```
+
+安装器会写入 `/etc/aianywhere/antigravity/connector.env`、`~/.aianywhere/antigravity` 并启用独立的
+`aianywhere-antigravity-connector` systemd 单元，不会覆盖现有 Codex 连接器。启动后同样需在
+Relay 主机执行 `./scripts/relay.sh approve` 批准新设备。
+
+### 与 Codex 节点的差异说明
+
+- **支持能力**：完整支持会话列表与 `session/load` 历史恢复、流式输出与思考过程、文件变更 diff 预览、
+  权限模式（`ask` / `auto` / 可选 `full`）、交互式工具权限审批弹窗、模型与思考强度切换、原生图片发送
+  及会话删除（`agy conversations clean`）。
+- **功能边界**：Antigravity 节点不提供 ChatGPT/Codex 账号切换面板，也不支持轮次运行中直接追加输入；
+  若需打断重发，请先点击 **停止**（`session/cancel`）。顶栏状态角标用于查看当前 Antigravity 服务端与订阅信息。
 
 ## 日常管理与升级
 
@@ -321,7 +401,7 @@ Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
 ```
 
 已有 Windows 配置及 DPAPI 身份会复用。固定 tag 时将第一步替换为该版本的获取/检出步骤，不再拉取 main。
-重启后再次用 `relay.sh devices` 检查节点重连；启动失败查看 `%USERPROFILE%\.codex-anywhere\last-start-error.log`。
+重启后再次用 `relay.sh devices` 检查节点重连；启动失败查看 `%USERPROFILE%\.aianywhere\last-start-error.log`。
 
 协调升级期间仍打开的浏览器页面需要完整刷新；已加载页面会继续运行旧 JavaScript，
 直到刷新或重新打开，而且严格协议不支持混用版本。
@@ -332,8 +412,8 @@ Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
 | --- | --- |
 | 旧提交、镜像与项目标识 | `git rev-parse HEAD`；记录 `docker compose ps -q bridge` 对应的镜像 ID，并用 `docker image save` 导出；保留实际 Compose 项目名 |
 | Relay 私有配置与身份 | 仓库 `.env`、实际 Compose 配置，以及 `bridge-state` 命名卷内的 `/data`；包含 `devices.json` 和活动记录，不要猜宿主机卷路径 |
-| Linux Connector | `/etc/codex-anywhere/connector.env`、systemd 单元、服务账号的 `~/.codex-anywhere`，以及它的 Codex 配置、认证与会话状态 |
-| Windows Connector | 当前用户的 `%USERPROFILE%\.codex-anywhere`；DPAPI 文件绑定用户/系统，复制到别的电脑不保证可解密 |
+| Linux Connector | `/etc/aianywhere/connector.env`、systemd 单元、服务账号的 `~/.aianywhere`，以及它的 Agent 配置、认证与会话状态 |
+| Windows Connector | 当前用户的 `%USERPROFILE%\.aianywhere`；DPAPI 文件绑定用户/系统，复制到别的电脑不保证可解密 |
 | 公网入口与业务文件 | 实际 Nginx 配置、证书及续期配置；每个节点的工作区、附件和生成文件 |
 
 备份目录应只允许管理员访问；在没有任务和设备注册变更的窗口保存一致状态，保留至少一份服务器之外的私密副本。
@@ -626,7 +706,7 @@ docker compose logs --tail 100 bridge
 tail -n 100 /var/log/nginx/codex-bridge-error.log
 /snap/bin/certbot certificates
 # 仅安装了 ECS Connector 时执行：
-systemctl status codex-anywhere-connector.service --no-pager
+systemctl status aianywhere-connector.service --no-pager
 ```
 
 公网 HTTPS 超时先查 DNS 和入口端口；502 先查 Relay 的本机健康接口；页面正常而 WS 失败则检查 `/ws`

@@ -87,7 +87,7 @@ export function approvalResult(
   }
   if (/applyPatchApproval|execCommandApproval/i.test(method)) {
     return {
-      decision: approved ? 'approved' : { denied: { rejection: 'Rejected from Codex Anywhere' } },
+      decision: approved ? 'approved' : { denied: { rejection: 'Rejected from AI Anywhere' } },
     };
   }
   return { decision: approved ? 'accept' : 'decline' };

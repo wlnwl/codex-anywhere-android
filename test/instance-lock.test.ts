@@ -6,7 +6,7 @@ import { acquireConnectorInstanceLock } from '../src/connector/instance-lock.js'
 test('Windows connector instance lock excludes duplicates and releases on close', {
   skip: process.platform !== 'win32',
 }, async (t) => {
-  const name = `PersonalCodexBridgeTest-${process.pid}-${randomUUID()}`;
+  const name = `AIAnywhereTest-${process.pid}-${randomUUID()}`;
   const first = await acquireConnectorInstanceLock(name);
   assert.ok(first);
   t.after(() => first?.close());

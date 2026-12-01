@@ -57,14 +57,22 @@ function parseArguments(args) {
 }
 
 async function readEndpoint() {
-  const endpointPath = join(homedir(), '.codex-anywhere', 'phone-shell.json');
+  const candidates = [
+    join(homedir(), '.aianywhere', 'phone-shell.json'),
+    join(homedir(), '.aianywhere', 'antigravity', 'phone-shell.json'),
+    join(homedir(), '.codex-anywhere', 'phone-shell.json'),
+  ];
   let source;
-  try {
-    source = await readFile(endpointPath, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') throw new Error('Phone shell is unavailable. Check the Windows connector.');
-    throw new Error('Could not read the Windows connector endpoint.');
+  for (const endpointPath of candidates) {
+    try {
+      source = await readFile(endpointPath, 'utf8');
+      break;
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw new Error('Could not read the Windows connector endpoint.');
+    }
   }
+  if (!source) throw new Error('Phone shell is unavailable. Check the Windows connector.');
   let endpoint;
   try {
     endpoint = JSON.parse(source.replace(/^\uFEFF/, ''));

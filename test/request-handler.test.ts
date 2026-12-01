@@ -68,6 +68,28 @@ function request(action, payload = {}) {
   return { action, payload, requestId: 'request-1', clientId: 'client-1' };
 }
 
+test('Dot requests are offered only to an authenticated paired device and do not invoke Codex', async () => {
+  const deps = createDependencies();
+  const unavailable = createRequestHandler(deps);
+  assert.equal((await unavailable(request('dot.send'))).error, 'dot_disabled');
+  const calls: unknown[] = [];
+  const enabled = createRequestHandler({ ...deps, dot: {
+    send: async (...args) => { calls.push(args); return { requestId: 'dot-request' }; },
+    read: async (...args) => { calls.push(args); return { state: 'completed', messages: [] }; },
+  } });
+  const identity = { clientDeviceId: 'paired-device', clientChannelId: 'secure-channel' };
+  const unpaired = await enabled(request('connector.status'));
+  assert.equal(unpaired.data.capabilities.dot, undefined);
+  assert.equal((await enabled(request('dot.send'))).error, 'dot_device_required');
+  assert.deepEqual(calls, []);
+  assert.equal((await enabled({ ...request('connector.status'), ...identity })).data.capabilities.dot, true);
+  const submit = request('dot.send', { text: 'Hello Dot', clientRequestId: 'client-op-id', clientDeviceId: 'spoofed' });
+  assert.deepEqual((await enabled({ ...submit, ...identity })).data, { requestId: 'dot-request' });
+  assert.deepEqual((await enabled({ ...request('dot.read', { requestId: 'dot-request' }), ...identity })).data,
+    { state: 'completed', messages: [] });
+  assert.deepEqual(calls, [['paired-device', 'Hello Dot', 'client-op-id'], ['paired-device', 'dot-request']]);
+});
+
 test('ordinary text send falls back only after a missing pipe and applies the selected Desktop tool model', async () => {
   const calls: unknown[] = [];
   let error = 'desktop_input_pipe_missing';

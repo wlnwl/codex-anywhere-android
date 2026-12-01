@@ -1,6 +1,6 @@
-# Codex Anywhere Android 0.6.11
+# AI Anywhere Android 0.7.0
 
-面向自托管 Codex Anywhere 中继的非官方 Android 客户端。原生 Java 界面负责设备选择、会话列表、文字记录、草稿、请求状态和权限选择；本地打包的 JavaScript 模块负责设备认证、WebSocket 和端到端加密。不可见的 WebView 仅加载固定的本地协议资源，不加载远程聊天页面。
+面向自托管 AI Anywhere 中继的原生 Android 客户端（独立包名 `local.ai.anywhere`，应用名称 **AI Anywhere**，可与旧版 `Codex Anywhere` 并存安装），同步支持 **Codex** 与 **Antigravity (`agy acp`)** 连接器节点。原生 Java 界面负责设备选择、会话列表与新建会话、文字记录、交互式权限审批、草稿、请求状态和权限选择；本地打包的 JavaScript 模块负责设备认证、WebSocket 和端到端加密。不可见的 WebView 仅加载固定的本地协议资源，不加载远程聊天页面。
 
 ## 会话同步
 
@@ -55,19 +55,24 @@ node scripts/phone-shell.mjs --root -- 'id -u'
 - 键盘弹出时内容可滚动，底部操作按钮保持可见。
 - 配对成功清除已使用链接；取消连接使旧握手失效，旧连接回调不能影响新的连接尝试。
 
+## 多 Agent 与 Antigravity 支持
+
+- 连接设备后 App 会读取 `connector.status` 中的 `agent`、`agentLabel`、`allowedRoots` 与 `capabilities`：接入 Antigravity 节点时界面文案、任务通知名称均自动切换为 **Antigravity**，与 Codex 节点互不干扰。
+- Antigravity 节点不显示 Codex 的 OpenAI 账号切换弹窗；点击「更多操作」→「Antigravity」可查看当前 Antigravity ACP 服务端版本与订阅层级（如 `tier`）信息。
+
 ## 使用与限制
 
-点击首页「连接电脑」或顶部「更多操作」中的「连接」，扫码或粘贴十分钟单次配对链接。已配对时可留空重新连接。再从顶部选择在线电脑，通过「会话」打开记录。
+点击首页「连接电脑」或顶部「更多操作」中的「连接」，扫码或粘贴十分钟单次配对链接。已配对时可留空重新连接。再从顶部选择在线电脑，通过「会话」打开记录或点击列表中的「+ 新建」选择允许的工作区目录并发送首条消息开启新会话。
 
-支持 sessions.list、session.read、turn.start、turn.stop 及当前会话权限读取与修改。停止桌面所有者任务仍可能需要更完整的轮次参数。未确认的消息不自动重发。
+支持 `sessions.list`、`session.read`、`turn.start`、`turn.stop`、当前会话权限读取与修改，以及 `approval.requested` / `approval.pending` / `approval.respond` 交互式工具权限审批弹窗（支持一键允许或拒绝）。停止桌面所有者任务仍可能需要更完整的轮次参数。未确认的消息不自动重发。
 
-当前不包含新建会话、原生附件传输、完整 Markdown、原生审批卡片或常驻后台服务。审批或输入提醒可定位到会话，处理请在电脑或支持该操作的 Web 界面完成。设备私钥保存在 App 私有设置中，Android 备份关闭。系统浏览器与 App 配对身份独立。
+当前仍不包含原生附件传输、完整 Markdown 渲染或常驻后台服务。设备私钥保存在 App 私有设置中，Android 备份关闭。系统浏览器与 App 配对身份独立。
 
 ## 构建与验证
 
-Windows 上运行 powershell -ExecutionPolicy Bypass -File build.ps1。依赖 JDK 21、Android SDK platform/build-tools 35、libs/zxing-core-3.5.3.jar。修改协议模块后须先通过 esbuild 打包 engine/protocol.ts 至 assets/protocol.js。
+Windows 上运行 `powershell -ExecutionPolicy Bypass -File build.ps1`。依赖 JDK 21、Android SDK platform/build-tools 35、libs/zxing-core-3.5.3.jar。修改协议模块后须先通过 esbuild 打包 engine/protocol.ts 至 assets/protocol.js。
 
-产物为 out/CodexAnywhere-0.6.11.apk。本地开发签名位于 out/development.jks，须保留以便覆盖更新，不要发布该密钥。
+产物为 `out/AIAnywhere-0.7.0.apk`。本地开发签名位于 `out/development.jks`，须保留以便后续 `local.ai.anywhere` 覆盖更新，不要发布该密钥。
 
 历史消息加载和前台自动同步曾在小米 13 / Android 16 验证。消息发送状态、历史解析和连接恢复有独立测试。
 

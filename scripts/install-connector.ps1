@@ -8,6 +8,8 @@ param(
     [switch] $AllowAnyFileDownload,
     [switch] $EnableNetworkAccess,
     [switch] $AllowFullAccess,
+    [ValidateSet('codex', 'antigravity')]
+    [string] $Agent = 'codex',
     [switch] $NoStart
 )
 
@@ -18,23 +20,35 @@ Set-StrictMode -Version Latest
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $hiddenLauncherPath = Join-Path $PSScriptRoot 'launch-connector-hidden.vbs'
 $taskRegistrarPath = Join-Path $PSScriptRoot 'register-connector-task.ps1'
-$stateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex-anywhere'
+$baseStateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.aianywhere'
+$previousStateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex-anywhere'
+$stateDirectory = if ($Agent -eq 'antigravity') { Join-Path $baseStateDirectory 'antigravity' } else { $baseStateDirectory }
 $legacyStateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PersonalCodexBridge'
 $secretPath = Join-Path $stateDirectory 'connector-token.dpapi'
 $deviceSecretPath = Join-Path $stateDirectory 'connector-device-key.dpapi'
 $configPath = Join-Path $stateDirectory 'connector.json'
 $startupDirectory = [Environment]::GetFolderPath('Startup')
-$shortcutPath = Join-Path $startupDirectory 'Codex Anywhere Connector.lnk'
-$legacyShortcutPath = Join-Path $startupDirectory 'Personal Codex Bridge Connector.lnk'
-$taskName = 'Codex Anywhere Connector'
+$shortcutPath = Join-Path $startupDirectory $(if ($Agent -eq 'antigravity') { 'AI Anywhere Antigravity Connector.lnk' } else { 'AI Anywhere Connector.lnk' })
+$legacyShortcutPaths = @(
+    (Join-Path $startupDirectory 'Personal Codex Bridge Connector.lnk'),
+    (Join-Path $startupDirectory $(if ($Agent -eq 'antigravity') { 'Codex Anywhere Antigravity Connector.lnk' } else { 'Codex Anywhere Connector.lnk' }))
+)
+$taskName = if ($Agent -eq 'antigravity') { 'AI Anywhere Antigravity Connector' } else { 'AI Anywhere Connector' }
 
 # Load migrated settings before choosing an ID, so upgrades keep their route.
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
-foreach ($stateFileName in @('connector-token.dpapi', 'connector-device-key.dpapi', 'connector.json')) {
-    $legacyStatePath = Join-Path $legacyStateDirectory $stateFileName
-    $currentStatePath = Join-Path $stateDirectory $stateFileName
-    if (-not [IO.File]::Exists($currentStatePath) -and [IO.File]::Exists($legacyStatePath)) {
-        [IO.File]::Copy($legacyStatePath, $currentStatePath, $false)
+$migrationSources = if ($Agent -eq 'antigravity') {
+    @((Join-Path $previousStateDirectory 'antigravity'))
+} else {
+    @($previousStateDirectory, $legacyStateDirectory)
+}
+foreach ($sourceDir in $migrationSources) {
+    foreach ($stateFileName in @('connector-token.dpapi', 'connector-device-key.dpapi', 'connector.json')) {
+        $legacyStatePath = Join-Path $sourceDir $stateFileName
+        $currentStatePath = Join-Path $stateDirectory $stateFileName
+        if (-not [IO.File]::Exists($currentStatePath) -and [IO.File]::Exists($legacyStatePath)) {
+            [IO.File]::Copy($legacyStatePath, $currentStatePath, $false)
+        }
     }
 }
 $existingConfig = $null
@@ -69,10 +83,12 @@ $effectiveDeviceId = if ($PSBoundParameters.ContainsKey('DeviceId')) {
     $DeviceId
 }
 else {
-    [string] (Get-ExistingSetting -Name 'deviceId' -DefaultValue $(if ($existingConfig) { 'personal-pc' } else { 'pc-' + [Guid]::NewGuid().ToString('N') }))
+    $defaultPrefix = if ($Agent -eq 'antigravity') { 'ag-' } else { 'pc-' }
+    [string] (Get-ExistingSetting -Name 'deviceId' -DefaultValue $(if ($existingConfig -and $Agent -eq 'codex') { 'personal-pc' } else { $defaultPrefix + [Guid]::NewGuid().ToString('N') }))
 }
 $effectiveDeviceLabel = if ($PSBoundParameters.ContainsKey('DeviceLabel')) { $DeviceLabel } else {
-    [string] (Get-ExistingSetting -Name 'deviceLabel' -DefaultValue $env:COMPUTERNAME)
+    $defaultLabel = if ($Agent -eq 'antigravity') { "$env:COMPUTERNAME · Antigravity" } else { $env:COMPUTERNAME }
+    [string] (Get-ExistingSetting -Name 'deviceLabel' -DefaultValue $defaultLabel)
 }
 if ($effectiveDeviceId -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'DeviceId must be 1-128 letters, numbers, dot, underscore, or dash.' }
 if ([string]::IsNullOrWhiteSpace($effectiveDeviceLabel) -or $effectiveDeviceLabel.Length -gt 80 -or $effectiveDeviceLabel -match '[\x00-\x1f\x7f-\x9f]') { throw 'DeviceLabel must be 1-80 characters on one line.' }
@@ -150,6 +166,7 @@ else {
     [bool] (Get-ExistingSetting -Name 'allowFullAccess' -DefaultValue $false)
 }
 $connectorConfig = [ordered]@{
+    agent = $Agent
     bridgeUrl = $bridgeUri.AbsoluteUri
     deviceId = $effectiveDeviceId
     deviceLabel = $effectiveDeviceLabel.Trim()
@@ -166,7 +183,7 @@ $connectorConfig = [ordered]@{
 
 $backgroundLauncher = $null
 try {
-    & $taskRegistrarPath -ProjectRoot $projectRoot -TaskName $taskName -NoStart:$NoStart
+    & $taskRegistrarPath -ProjectRoot $projectRoot -TaskName $taskName -ConfigPath $(if ($Agent -ne 'codex') { $configPath } else { '' }) -NoStart:$NoStart
     $backgroundLauncher = "current-user background task: $taskName"
     foreach ($obsoleteShortcut in @($shortcutPath, $legacyShortcutPath)) {
         if (Test-Path -LiteralPath $obsoleteShortcut -PathType Leaf) {
@@ -183,7 +200,12 @@ catch {
     if (-not (Test-Path -LiteralPath $wscriptPath -PathType Leaf)) {
         throw "Windows Script Host was not found: $wscriptPath"
     }
-    $arguments = "//B //NoLogo `"$hiddenLauncherPath`" `"$projectRoot`""
+    $arguments = if ($Agent -ne 'codex') {
+        "//B //NoLogo `"$hiddenLauncherPath`" `"$projectRoot`" `"$configPath`""
+    }
+    else {
+        "//B //NoLogo `"$hiddenLauncherPath`" `"$projectRoot`""
+    }
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $null
     try {
@@ -192,10 +214,12 @@ catch {
         $shortcut.Arguments = $arguments
         $shortcut.WorkingDirectory = $projectRoot
         $shortcut.WindowStyle = 7
-        $shortcut.Description = 'Connect this PC to Codex Anywhere.'
+        $shortcut.Description = 'Connect this PC to AI Anywhere.'
         $shortcut.Save()
-        if ($legacyShortcutPath -ne $shortcutPath -and (Test-Path -LiteralPath $legacyShortcutPath -PathType Leaf)) {
-            Remove-Item -LiteralPath $legacyShortcutPath -Force
+        foreach ($oldShortcutPath in $legacyShortcutPaths) {
+            if ($oldShortcutPath -ne $shortcutPath -and (Test-Path -LiteralPath $oldShortcutPath -PathType Leaf)) {
+                Remove-Item -LiteralPath $oldShortcutPath -Force
+            }
         }
     }
     finally {

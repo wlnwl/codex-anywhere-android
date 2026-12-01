@@ -1,10 +1,10 @@
-# Codex Anywhere
+# AI Anywhere
 
 [English](README.md) | 简体中文
 
-此版本在 MIT 许可的 Codex Anywhere 上游项目基础上增加了原生 Android 客户端，以及 Android 和网页端的 Codex 账号管理。下文的上游网页端和中继文档对应 v0.4.5。[查看上游项目](https://github.com/gaotong132/codex-anywhere)
+AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.7.0`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
 
-[下载 Android APK v0.6.11](https://github.com/wlnwl/codex-anywhere-android/releases/download/android-v0.6.11/CodexAnywhere-0.6.11.apk) · [发布说明](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.6.11) · [安卓版配置与构建](mobile-android/README.md)
+[安卓版配置、新功能与构建说明（`AIAnywhere-0.7.0.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](docs/release-0.4.5.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
 
@@ -14,14 +14,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <p align="center">
-  <img src="docs/assets/readme-hero.png" alt="Codex Anywhere 可以通过手机浏览器跟进 Codex、预览链接的源文件，并继续运行在自己电脑上的会话" width="100%">
+  <img src="docs/assets/readme-hero.png" alt="AI Anywhere 可以通过手机浏览器或 Android 客户端跟进 Codex 与 Antigravity 任务、预览源文件并继续本地会话" width="100%">
 </p>
 
-Codex Anywhere 是一个面向单用户、自托管场景的 Codex Web 桥接工具。你可以在手机上跟进任务、继续
-会话、发送图片、预览回复中链接的源文件并取回生成文件，同时不需要把个人电脑暴露到公网。Codex 和
+AI Anywhere 是一个面向单用户、自托管场景的多 Agent（Codex 与 Antigravity `agy acp`）Web 与 Android 桥接工具。你可以在手机上跟进任务、继续
+会话、发送图片、预览回复中链接的源文件并取回生成文件，同时不需要把个人电脑暴露到公网。Agent 运行时与
 项目文件留在当前选择的执行节点上，由你控制的小型转发服务提供远程会合点。
 
-Codex Anywhere 专注个人使用场景，会话保存在执行节点上；不提供多用户托管、通用远程 Shell 或自动会话 fork。
+AI Anywhere 专注个人使用场景，会话保存在执行节点上；不提供多用户托管、通用远程 Shell 或自动会话 fork。
 
 > [!IMPORTANT]
 > 这是一个非官方社区项目，与 OpenAI 无隶属关系，也未得到 OpenAI 的认可或背书。
@@ -39,10 +39,11 @@ Codex Anywhere 专注个人使用场景，会话保存在执行节点上；不�
 
 账号管理需要使用本仓库的连接器，以及支持账号和设备码接口的 Codex 版本。
 
-0.6.11 APK 与 GitHub 和自托管站发布的 0.6.10 APK 使用相同的签名密钥。GitHub 上的 0.6.3 等旧版使用另一套签名。如果之前安装了不同签名的版本，Android 会拒绝直接覆盖。遇到这种情况，卸载旧版后安装公开版，再配对一次。卸载会清除 App 的本地设置和配对状态。
+`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.7.0.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次安装需单独扫码配对一次。
 
 ## 功能与亮点
 
+- **把任务交给 Dot**：在已配置的连接器上，通过独立的网页入口向已有的 ChatGPT Dot 发送文字，查看进度和最终答复。[Dot 接入方法](docs/deployment.zh-CN.md#可选接入你的-dot)。
 - **切换执行环境**：支持多台电脑和 ECS 节点，新设备自动生成并保存唯一 ID，名称可在侧边栏修改；在线设备不超过两台时直接显示切换按钮，不受已登记设备总数影响，额外的离线设备可展开查看；超过两台在线时使用下拉选择。切换后侧栏保持展开，选定会话再收起。会话、未读状态、最近工作目录、
   附件和请求按环境隔离，操作始终发送到当前选择的机器。
 - **继续真实会话**：浏览、重命名和继续已有 Codex 会话，也可以在本机项目中新建任务。PC 空闲会话可从标题栏归档，
@@ -91,7 +92,7 @@ Codex Anywhere 专注个人使用场景，会话保存在执行节点上；不�
 ## 架构
 
 <p align="center">
-  <img src="docs/assets/how-it-works.svg" alt="Codex Anywhere 架构：手机浏览器通过自托管转发服务选择主动出站的 Windows 或无头 ECS 连接器" width="100%">
+  <img src="docs/assets/how-it-works.svg" alt="AI Anywhere 架构：手机浏览器或 Android 客户端通过自托管转发服务选择主动出站的 Codex 或 Antigravity 连接器" width="100%">
 </p>
 
 ```text
@@ -114,12 +115,12 @@ Windows 连接器 ── 主动出站 WSS ───────┘       └─�
 无需逐个读取会话历史，Desktop 桥不可用或响应慢也不会阻塞启动。
 桌面状态流与消息发送、模型设置使用独立 IPC 连接，超大快照不会断开控制连接；并发快照请求合并，读取失败后退避 30 秒，增量更新只复制修改过的分支。
 当前模型和思考强度优先使用轻量读取，不等待完整会话快照；已有模型目录缓存可在后台刷新，模型目录、桌面归属和会话列表的并发读取会合并。Web 重连或恢复时取消过期模型请求，瞬时失败只自动重试一次，并限制等待时间。原生帧按段填充，避免反复复制大块数据。已认证客户端可通过 `connector.diagnostics` 查看有界操作耗时和错误分类，不包含消息内容或凭证。
-Codex Anywhere 没有实现 ACP。
+Codex 节点通过 `codex app-server` 运行；Antigravity 节点（`BRIDGE_AGENT=antigravity`）通过 `agy acp` stdio JSON-RPC 运行。
 
 ## 安全概览
 
 <p align="center">
-  <img src="docs/assets/security-model.svg" alt="Codex Anywhere 安全设计：多层设备认证、自托管转发服务信任边界，以及留在当前执行节点的 Codex 和文件" width="100%">
+  <img src="docs/assets/security-model.svg" alt="AI Anywhere 安全设计：多层设备认证、自托管转发服务信任边界，以及留在当前执行节点的 Agent 和文件" width="100%">
 </p>
 
 | 边界 | 当前防护 |
@@ -148,8 +149,8 @@ Codex Anywhere 没有实现 ACP。
 启动转发服务：
 
 ```bash
-git clone https://github.com/gaotong132/codex-anywhere.git
-cd codex-anywhere
+git clone https://github.com/wlnwl/codex-anywhere-android.git
+cd codex-anywhere-android
 ./scripts/relay.sh setup
 ```
 

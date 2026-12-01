@@ -1,10 +1,10 @@
 {
-  "name": "codex-anywhere",
+  "name": "aianywhere",
   "version": "0.4.5",
-  "description": "A self-hosted mobile web bridge for your local Codex sessions.",
+  "description": "A self-hosted mobile web and Android bridge for your local Codex and Antigravity sessions.",
   "keywords": [
     "openai-codex",
-    "codex-desktop",
+    "antigravity",
     "remote-control",
     "remote-access",
     "self-hosted",
@@ -12,7 +12,7 @@
   ],
   "private": true,
   "license": "MIT",
-  "repository": "github:gaotong132/codex-anywhere",
+  "repository": "github:wlnwl/codex-anywhere-android",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"

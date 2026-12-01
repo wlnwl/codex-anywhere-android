@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 import android.app.*;import android.os.*;import android.content.*;import android.content.pm.PackageManager;import android.hardware.Camera;import android.view.*;import android.widget.*;import com.google.zxing.*;import com.google.zxing.qrcode.QRCodeReader;import com.google.zxing.common.HybridBinarizer;import java.util.*;
 public class ScanActivity extends Activity implements SurfaceHolder.Callback,Camera.PreviewCallback {
  Camera camera;SurfaceView preview;TextView hint;boolean busy=false,done=false;java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();long last=0;

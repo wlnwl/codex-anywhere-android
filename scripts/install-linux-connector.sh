@@ -3,7 +3,8 @@
 set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-SERVICE_NAME=codex-anywhere-connector.service
+AGENT=codex
+SERVICE_NAME=aianywhere-connector.service
 DEVICE_ID=
 DEVICE_LABEL=
 BRIDGE_URL=ws://127.0.0.1:3300/ws
@@ -22,6 +23,7 @@ show_help() {
   cat <<'EOF'
 Usage: sudo ./scripts/install-linux-connector.sh [options]
 
+  --agent <name>         Agent backend: codex or antigravity (default: codex)
   --device-id <id>       Stable relay route (default: reuse existing or generate unique ID)
   --label <name>         Human-readable connector label
   --bridge-url <url>     Relay WebSocket URL (default: ws://127.0.0.1:3300/ws)
@@ -71,6 +73,7 @@ run_as_service_user() {
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --agent) [ "$#" -ge 2 ] || die '--agent requires a value.'; AGENT=$2; shift 2 ;;
     --device-id) [ "$#" -ge 2 ] || die '--device-id requires a value.'; DEVICE_ID=$2; shift 2 ;;
     --label) [ "$#" -ge 2 ] || die '--label requires a value.'; DEVICE_LABEL=$2; shift 2 ;;
     --bridge-url) [ "$#" -ge 2 ] || die '--bridge-url requires a value.'; BRIDGE_URL=$2; shift 2 ;;
@@ -84,14 +87,30 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+case "$AGENT" in
+  codex|antigravity) ;;
+  *) die '--agent must be codex or antigravity.' ;;
+esac
+if [ "$AGENT" = "antigravity" ]; then
+  SERVICE_NAME=aianywhere-antigravity-connector.service
+  CONFIG_DIR=/etc/aianywhere/antigravity
+else
+  CONFIG_DIR=/etc/aianywhere
+fi
+ENV_FILE="$CONFIG_DIR/connector.env"
+
 [ "$(id -u)" -eq 0 ] || die 'Run this installer with sudo or as root.'
 command -v systemctl >/dev/null 2>&1 || die 'systemd is required.'
 command -v systemd-analyze >/dev/null 2>&1 || die 'systemd-analyze is required.'
 command -v getent >/dev/null 2>&1 || die 'getent is required.'
 command -v node >/dev/null 2>&1 || die 'Node.js 22.12 or newer is required.'
 command -v npm >/dev/null 2>&1 || die 'npm is required.'
-command -v codex >/dev/null 2>&1 || die 'Codex CLI is required.'
-REGISTRATION=$(node "$ROOT_DIR/scripts/connector-registration.mjs" /etc/codex-anywhere/connector.env "$DEVICE_ID" "$DEVICE_LABEL")
+if [ "$AGENT" = "antigravity" ]; then
+  command -v agy >/dev/null 2>&1 || die 'Antigravity CLI (agy) is required.'
+else
+  command -v codex >/dev/null 2>&1 || die 'Codex CLI is required.'
+fi
+REGISTRATION=$(node "$ROOT_DIR/scripts/connector-registration.mjs" "$ENV_FILE" "$DEVICE_ID" "$DEVICE_LABEL")
 DEVICE_ID=$(printf '%s\n' "$REGISTRATION" | sed -n '1p')
 DEVICE_LABEL=$(printf '%s\n' "$REGISTRATION" | sed -n '2p')
 [ "$SERVICE_USER" = "$(id -un)" ] || command -v runuser >/dev/null 2>&1 \
@@ -133,19 +152,27 @@ fi
 
 NODE_BIN=$(command -v node)
 NPM_BIN=$(command -v npm)
-CODEX_BIN=$(command -v codex)
+if [ "$AGENT" = "antigravity" ]; then
+  AGENT_BIN=$(command -v agy)
+else
+  AGENT_BIN=$(command -v codex)
+fi
 "$NODE_BIN" -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 12) ? 0 : 1)' || die 'Node.js 22.12 or newer is required.'
 run_as_service_user test -x "$NODE_BIN" || die "Node.js is not executable by $SERVICE_USER."
 run_as_service_user test -x "$NPM_BIN" || die "npm is not executable by $SERVICE_USER."
-run_as_service_user test -x "$CODEX_BIN" || die "Codex CLI is not executable by $SERVICE_USER."
-run_as_service_user env HOME="$USER_HOME" "$CODEX_BIN" login status >/dev/null 2>&1 \
-  || die "Codex CLI is not logged in for $SERVICE_USER."
+run_as_service_user test -x "$AGENT_BIN" || die "Agent CLI is not executable by $SERVICE_USER."
+if [ "$AGENT" = "codex" ]; then
+  run_as_service_user env HOME="$USER_HOME" "$AGENT_BIN" login status >/dev/null 2>&1 \
+    || die "Codex CLI is not logged in for $SERVICE_USER."
+fi
 run_as_service_user test -w "$ROOT_DIR" \
   || die "The checkout must be writable by $SERVICE_USER so connector updates can rebuild it."
-STATE_DIR="$USER_HOME/.codex-anywhere"
+if [ "$AGENT" = "antigravity" ]; then
+  STATE_DIR="$USER_HOME/.aianywhere/antigravity"
+else
+  STATE_DIR="$USER_HOME/.aianywhere"
+fi
 IDENTITY_FILE="$STATE_DIR/connector-$DEVICE_ID-identity.json"
-CONFIG_DIR=/etc/codex-anywhere
-ENV_FILE="$CONFIG_DIR/connector.env"
 SERVICE_FILE="/etc/systemd/system/$SERVICE_NAME"
 
 mkdir -p "$STATE_DIR" "$CONFIG_DIR"
@@ -163,7 +190,13 @@ escape_environment_value() {
   printf 'BRIDGE_DEVICE_ID="%s"\n' "$(escape_environment_value "$DEVICE_ID")"
   printf 'BRIDGE_DEVICE_LABEL="%s"\n' "$(escape_environment_value "$DEVICE_LABEL")"
   printf 'BRIDGE_DEVICE_IDENTITY_FILE="%s"\n' "$(escape_environment_value "$IDENTITY_FILE")"
-  printf 'CODEX_BIN="%s"\n' "$(escape_environment_value "$CODEX_BIN")"
+  printf 'BRIDGE_AGENT="%s"\n' "$(escape_environment_value "$AGENT")"
+  printf 'BRIDGE_STATE_DIR="%s"\n' "$(escape_environment_value "$STATE_DIR")"
+  if [ "$AGENT" = "antigravity" ]; then
+    printf 'ANTIGRAVITY_BIN="%s"\n' "$(escape_environment_value "$AGENT_BIN")"
+  else
+    printf 'CODEX_BIN="%s"\n' "$(escape_environment_value "$AGENT_BIN")"
+  fi
   printf 'CODEX_ALLOWED_ROOTS="%s"\n' "$(escape_environment_value "$ALLOWED_ROOTS")"
   printf 'CODEX_CONNECTOR_MODE="headless"\n'
   printf 'CODEX_NETWORK_ACCESS="%s"\n' "$NETWORK_ACCESS"
@@ -174,7 +207,7 @@ chmod 600 "$ENV_FILE"
 
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
-Description=Codex Anywhere headless connector
+Description=AI Anywhere headless connector ($AGENT)
 After=network-online.target docker.service
 Wants=network-online.target
 
@@ -183,7 +216,7 @@ Type=simple
 User=$SERVICE_USER
 WorkingDirectory=$ROOT_DIR
 Environment="HOME=$USER_HOME"
-Environment="PATH=$(dirname "$NODE_BIN"):$(dirname "$NPM_BIN"):$(dirname "$CODEX_BIN"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PATH=$(dirname "$NODE_BIN"):$(dirname "$NPM_BIN"):$(dirname "$AGENT_BIN"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 EnvironmentFile=$ENV_FILE
 ExecStart=$ROOT_DIR/scripts/start-connector.sh
 Restart=always

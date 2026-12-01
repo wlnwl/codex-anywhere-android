@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import java.net.URI;
 import java.net.URISyntaxException;

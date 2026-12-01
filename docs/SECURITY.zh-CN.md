@@ -9,7 +9,7 @@
 请使用最新 Tag 或当前 `main`，并让浏览器、转发服务和连接器保持同一提交。协议采用严格版本，不提供
 明文、缺失能力或旧版本回退。
 
-Codex Anywhere 面向一个可信用户，不是多租户身份服务。
+AI Anywhere 面向一个可信用户，不是多租户身份服务。
 
 ## Desktop 会话隔离
 
@@ -139,14 +139,14 @@ ECS/VPS 是可信基础设施，因为它负责提供 Web 应用和管理设备�
 项目支持直接 `ws://`，应用帧仍会加密，但 HTTP/WS 无法保护 Web 分发、配对、元数据和可用性。
 经过不可信网络时，优先使用 WSS、VPN 或安全隧道。
 
-Codex Anywhere 不能防御用户主动批准的有害 Codex 操作，也不能替代 Codex 自身权限审查。
+AI Anywhere 不能防御用户主动批准的有害 Agent 操作，也不能替代 Agent 自身权限审查。
 
 ## 部署基线
 
 - 参考端口保持绑定 ECS 回环地址，通过持续维护的入口或私有网络发布。SSH 使用密钥，及时更新主机并
   限制防火墙规则。
 - `.env` 和设备注册表卷保持私有；只在备份已加密时保存副本。
-- 保护 `/etc/codex-anywhere/connector.env`、Linux 连接器身份、服务账号的 Codex 凭据和工作区根目录；
+- 保护 `/etc/aianywhere/connector.env`（以及 Antigravity `/etc/aianywhere/antigravity/connector.env`）、Linux 连接器身份、服务账号的 Agent 凭据和工作区根目录；
   不要把整个 Home 目录设为允许根目录。
 - 只有可信代理是唯一入口并会覆盖 `X-Real-IP` 时，才设置 `BRIDGE_TRUST_PROXY=1`。
 - 关闭代理访问日志或缩短保留时间；转发容器日志默认限制大小。

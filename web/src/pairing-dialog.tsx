@@ -60,7 +60,7 @@ export function PairingDialog({ open, value, onValueChange, pairing, status, err
       stopCamera();
       onPair(credential);
     } catch {
-      setError(t('没有识别到有效的 Codex Anywhere 配对码', 'No valid Codex Anywhere pairing code was found'));
+      setError(t('没有识别到有效的 AI Anywhere 配对码', 'No valid AI Anywhere pairing code was found'));
     }
   };
 

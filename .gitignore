@@ -145,11 +145,14 @@ vite.config.ts.timestamp-*
 .vite/
 
 # Local deployment, Android signing, and pairing diagnostics
+/aianywhere-nginx.conf
+/aianywhere.service
 /codex-anywhere-nginx.conf
 /codex-anywhere.service
 /pairing-*.png
 /pairing-diagnostic.mjs
 /mobile-android/protocol-integration-test.mjs
+/.aianywhere/
 /.codex-anywhere/
 connector.json
 devices.json

@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import java.util.Arrays;
 import java.util.Collections;

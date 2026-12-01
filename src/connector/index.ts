@@ -1,6 +1,7 @@
 import { WebSocket } from 'ws';
 import { BrowserSessionBroker } from '../browser-control/session-broker.js';
 import { startBrowserEndpoint } from '../browser-control/local-endpoint.js';
+import { AntigravityAcpServer, antigravitySessionStorePath } from './antigravity-acp.js';
 import { CodexAppServer } from './codex-app-server.js';
 import { CodexDesktopClient } from './codex-desktop.js';
 import { readImageAttachment, saveImageAttachment, resolveNativeImageAttachment } from './attachments.js';
@@ -16,8 +17,8 @@ import { loadOrCreateConnectorDeviceIdentity } from './device-identity.js';
 import { createRequestHandler } from './request-handler.js';
 import { monitorConnectorSocket, scheduleReferencedRetry } from './reconnect.js';
 import { AccountControls } from './account-controls.js';
+import { DotBridge, loadDotBridge } from './dot-bridge.js';
 import { DesktopRestarter } from './desktop-restart.js';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ConnectorSecureChannels } from './secure-channels.js';
 import { connectorSessionModelSettingsPath } from './session-model-settings.js';
@@ -38,34 +39,67 @@ const {
   url,
   deviceId,
   deviceLabel,
+  agent,
   mode,
   codexBin,
+  antigravityBin,
+  antigravityAppDataDir,
+  stateDir,
   allowedRoots,
   networkAccess,
   allowFullAccess,
   allowAnyFileDownload,
 } = loadConnectorConfig();
-const deviceIdentity = loadOrCreateConnectorDeviceIdentity();
-const instanceLock = await acquireConnectorInstanceLock();
+let dot: DotBridge | undefined;
+try { dot = loadDotBridge(); }
+catch { console.error('Dot is disabled: check the Connector DOTS_BRIDGE settings.'); }
+finally { delete process.env.DOTS_BRIDGE_API_KEY; }
+const deviceIdentity = loadOrCreateConnectorDeviceIdentity(
+  !process.env.BRIDGE_DEVICE_IDENTITY_FILE?.trim()
+    && !process.env.BRIDGE_DEVICE_PRIVATE_KEY?.trim()
+    && (process.env.BRIDGE_STATE_DIR?.trim() || agent === 'antigravity')
+    ? { filePath: join(stateDir, `connector-${deviceId}-identity.json`) }
+    : {},
+);
+const lockName = agent === 'antigravity'
+  ? `AIAnywhereConnector-${process.env.USERNAME || 'current-user'}-antigravity-${deviceId}`
+  : undefined;
+const instanceLock = await acquireConnectorInstanceLock(lockName);
 if (!instanceLock) {
-  console.log('Codex Anywhere connector is already running.');
+  console.log(`${agent === 'antigravity' ? 'AI Anywhere (Antigravity)' : 'AI Anywhere'} connector is already running.`);
   process.exit(0);
 }
 const connectorLock = instanceLock;
-const codex = new CodexAppServer({
-  releaseRuntimeAfterTurn: mode === 'desktop',
-  bin: codexBin,
-  allowedRoots,
-  networkAccess,
-  allowFullAccess,
-  modelSettingsPath: connectorSessionModelSettingsPath(deviceId),
-  ...(mode === 'desktop' ? { managedSessions: new ManagedSessions(connectorManagedSessionsPath(deviceId)) } : {}),
-});
-const desktop = mode === 'desktop' ? new CodexDesktopClient() : null;
+const antigravity = agent === 'antigravity'
+  ? new AntigravityAcpServer({
+    bin: antigravityBin,
+    appDataDir: antigravityAppDataDir,
+    allowedRoots,
+    networkAccess,
+    allowFullAccess,
+    modelSettingsPath: connectorSessionModelSettingsPath(deviceId, process.env, stateDir),
+    sessionStorePath: antigravitySessionStorePath(deviceId, stateDir),
+  })
+  : null;
+const codexServer = antigravity
+  ? null
+  : new CodexAppServer({
+    releaseRuntimeAfterTurn: mode === 'desktop',
+    bin: codexBin,
+    allowedRoots,
+    networkAccess,
+    allowFullAccess,
+    modelSettingsPath: connectorSessionModelSettingsPath(deviceId, process.env, stateDir),
+    ...(mode === 'desktop' ? { managedSessions: new ManagedSessions(connectorManagedSessionsPath(deviceId)) } : {}),
+  });
+const codex = antigravity || codexServer!;
+const desktop = agent === 'codex' && mode === 'desktop' ? new CodexDesktopClient() : null;
 // Desktop turn runtimes are released between turns. Device-code login needs an
 // independent runtime so a chat refresh or completed turn cannot cancel OAuth.
-const accountCodex = mode === 'desktop' ? new CodexAppServer({ bin: codexBin, allowedRoots }) : codex;
-const accounts = new AccountControls({
+const accountCodex = codexServer
+  ? (mode === 'desktop' ? new CodexAppServer({ bin: codexBin, allowedRoots }) : codexServer)
+  : null;
+const accounts = accountCodex ? new AccountControls({
   async request(method, params) {
     await accountCodex.ensureStarted();
     return accountCodex.rpcRaw(method, params, 45_000);
@@ -77,13 +111,13 @@ const accounts = new AccountControls({
 }, {
   desktop: mode === 'desktop',
   restarter: new DesktopRestarter(),
-  stateFile: join(homedir(), '.codex-anywhere', 'account-desktop-restart.json'),
+  stateFile: join(stateDir, 'account-desktop-restart.json'),
   isBusy: () => codex.activeTurns.size > 0,
   onAccountChanged() {
     codex.modelCatalogCache = null;
     if (mode === 'desktop' && !codex.activeTurns.size) return codex.close();
   },
-});
+}) : undefined;
 const downloads = new DownloadManager({
   allowedRoots: [...allowedRoots, generatedImagesDirectory(), visualizationsDirectory(), UPLOAD_DIRECTORY],
   allowAnyFileDownload,
@@ -93,12 +127,12 @@ const browser = process.env.BRIDGE_BROWSER_ENDPOINT_FILE
   ? new BrowserSessionBroker(deviceId, (frame) => secureChannels.sendEvent(frame)) : undefined;
 const browserEndpoint = browser
   ? await startBrowserEndpoint(browser, process.env.BRIDGE_BROWSER_ENDPOINT_FILE!) : undefined;
-const phoneShell = mode === 'desktop' ? new PhoneShell(
+const phoneShell = (mode === 'desktop' || (process.platform === 'win32' && agent === 'antigravity')) ? new PhoneShell(
   ({ clientId, channelId }) => secureChannels.hasChannel(clientId, channelId),
   ({ clientId, channelId }, event, payload) => secureChannels.sendEvent({ type: 'event', event, clientId, payload }, channelId),
 ) : undefined;
 const phoneShellEndpoint = phoneShell
-  ? await startPhoneShellEndpoint(phoneShell, join(homedir(), '.codex-anywhere', 'phone-shell.json')).catch(() => {
+  ? await startPhoneShellEndpoint(phoneShell, join(stateDir, 'phone-shell.json')).catch(() => {
     console.error('Could not start the local Android shell endpoint.');
     return undefined;
   }) : undefined;
@@ -116,11 +150,12 @@ const desktopNotifications = desktop ? new DesktopNotifications({
 }) : null;
 const handleRequest = createRequestHandler({
   accounts,
+  dot,
   onSessionStatuses: snapshot => secureChannels.broadcastEvent({ type: 'event', event: 'sessions.status', payload: snapshot }),
   watchDesktopNotifications: desktopNotifications?.watch.bind(desktopNotifications),
   browser,
   phoneShell: phoneShellEndpoint ? phoneShell : undefined,
-  codex,
+  codex: codex as any,
   desktop,
   fileUploads: new FileUploadManager(),
   attachments: {
@@ -132,6 +167,9 @@ const handleRequest = createRequestHandler({
   downloads,
   deviceId,
   deviceLabel,
+  agent,
+  allowedRoots,
+  agentStatus: antigravity ? () => antigravity.getStatusInfo() : undefined,
   mode,
   networkAccess,
   allowFullAccess,
@@ -254,8 +292,8 @@ async function shutdown() {
   secureChannels.clear();
   socket?.close(1000, 'connector shutdown');
   desktop?.close();
-  accounts.close();
-  if (accountCodex !== codex) await accountCodex.close();
+  accounts?.close();
+  if (accountCodex && accountCodex !== codex) await accountCodex.close();
   await downloads.closeAll();
   await codex.close();
   await connectorLock.close();
@@ -264,5 +302,5 @@ async function shutdown() {
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
-console.log(`Connecting ${deviceLabel} (${deviceId}, ${mode}) to ${new URL(url).origin}`);
+console.log(`Connecting ${deviceLabel} (${deviceId}, ${agent}/${mode}) to ${new URL(url).origin}`);
 connect();

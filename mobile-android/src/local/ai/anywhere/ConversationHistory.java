@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

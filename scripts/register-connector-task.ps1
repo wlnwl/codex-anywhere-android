@@ -1,7 +1,8 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string] $ProjectRoot,
-    [string] $TaskName = 'Codex Anywhere Connector',
+    [string] $TaskName = 'AI Anywhere Connector',
+    [string] $ConfigPath = '',
     [switch] $NoStart,
     [switch] $PlanOnly
 )
@@ -24,7 +25,12 @@ $wscriptPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
 if (-not (Test-Path -LiteralPath $wscriptPath -PathType Leaf)) {
     throw "Windows Script Host was not found: $wscriptPath"
 }
-$arguments = "//B //NoLogo `"$launcherPath`" `"$projectRoot`""
+$arguments = if ($ConfigPath) {
+    "//B //NoLogo `"$launcherPath`" `"$projectRoot`" `"$ConfigPath`""
+}
+else {
+    "//B //NoLogo `"$launcherPath`" `"$projectRoot`""
+}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 
 if ($PlanOnly) {
@@ -78,7 +84,7 @@ $task = New-ScheduledTask `
     -Trigger $trigger `
     -Principal $principal `
     -Settings $settings `
-    -Description 'Keeps this PC connected to Codex Anywhere while the user is signed in.'
+    -Description 'Keeps this PC connected to AI Anywhere while the user is signed in.'
 
 if ($PSCmdlet.ShouldProcess($TaskName, 'Register current-user connector task')) {
     Register-ScheduledTask -TaskName $TaskName -InputObject $task -Force | Out-Null

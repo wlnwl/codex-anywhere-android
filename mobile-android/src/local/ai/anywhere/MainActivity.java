@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 import android.app.*;import android.os.*;import android.content.*;import android.webkit.*;import android.widget.*;import android.view.*;import org.json.*;import java.util.*;import java.io.*;
 public class MainActivity extends Activity {
 
@@ -37,6 +37,14 @@ public class MainActivity extends Activity {
  private Button welcomeAction;
  private DialogUi.Sheet actionsSheet;
  private String displayedDeviceState = "";
+ String agentId = "codex", agentLabel = "Codex", agentTierName = "";
+ boolean accountControlAvailable = true, connectorAllowFullAccess = false;
+ final List<String> allowedRoots = new ArrayList<>();
+ JSONObject activeApproval;
+ DialogUi.Sheet approvalDialog;
+ String promptedApprovalId = "";
+ String newSessionRequestId = "", newSessionPendingText = "", newSessionPendingCwd = "";
+ private Button secondaryWelcomeAction;
 
  @Override public void onCreate(Bundle b) {
    super.onCreate(b);
@@ -112,8 +120,11 @@ public class MainActivity extends Activity {
    root.addView(status, statusLayout);
 
    approvalStatus=text("",13);
-   approvalStatus.setPadding(dp(8),0,dp(8),dp(8));
+   approvalStatus.setPadding(dp(10),dp(6),dp(10),dp(8));
    approvalStatus.setVisibility(View.GONE);
+   approvalStatus.setOnClickListener(ignored -> {
+     if (activeApproval != null) openApprovalDialog(activeApproval);
+   });
    root.addView(approvalStatus);
 
    historyScroll = new ScrollView(this);
@@ -357,9 +368,10 @@ public class MainActivity extends Activity {
    actionsSheet = sheet;
    sheet.dialog.setOnDismissListener(dialog -> { if (actionsSheet == sheet) actionsSheet = null; });
    addActionRow(sheet, "连接", this::connection, "刷新", this::refresh);
-   addActionRow(sheet, "权限", this::readPermissions, "账号", () -> {
-     if (ready) accounts.open();
-     else notice("请先连接电脑");
+   addActionRow(sheet, "权限", this::readPermissions, accountControlAvailable ? "账号" : "状态", () -> {
+     if (!ready) { notice("请先连接电脑"); return; }
+     if (accountControlAvailable) accounts.open();
+     else openAgentInfo();
    });
    addActionRow(sheet, "通知", this::notificationSettings, "停止任务", this::stopTurn);
 
@@ -435,7 +447,7 @@ public class MainActivity extends Activity {
      if(type.equals("status")){notice(e.optString("message"));return;}
      if(type.equals("authenticated")) {
        relayAuthenticated=true;
-       android.util.Log.i("CodexSync","relay authenticated");
+       android.util.Log.i("AIAnywhere","relay authenticated");
        if(connectionBusy&&completeConnection!=null)completeConnection.run();
        if(!ready&&!selectingDevice)notice("认证成功，请选择电脑");return;
      }
@@ -466,17 +478,21 @@ public class MainActivity extends Activity {
      if(type.equals("ready")) {
        if(!relayAuthenticated||!selectedDeviceId.equals(e.optString("deviceId")))return;
        ready=true;selectingDevice=false;historyRequestId="";
-       notice("已连接，正在同步会话…");call("sessions.list",new JSONObject());
+       notice("已连接，正在同步会话…");
+       call("connector.status",new JSONObject());
+       call("sessions.list",new JSONObject());
        if(tryNotificationTarget())return;
        models.ensureSelected(thread);
        updateNotificationWatch();
-       if(!thread.isEmpty())readHistory(!historyLoaded);return;
+       if(!thread.isEmpty())readHistory(!historyLoaded);
+       else showNoConversation();
+       return;
      }
      if(type.equals("disconnected")||type.equals("error")) {
        if("relay".equals(e.optString("scope"))) {
          if(e.optInt("code")==4403&&isCurrentRelay(e)){notifications.clear();notificationTarget=null;}
          invalidateRelay();
-         android.util.Log.i("CodexSync","relay unavailable code="+e.optInt("code")+" retrying="+e.optBoolean("retrying"));
+         android.util.Log.i("AIAnywhere","relay unavailable code="+e.optInt("code")+" retrying="+e.optBoolean("retrying"));
        } else invalidateDeviceConnection();
        renderConversation(false);String message=connectionError(e);notice(message);
        if(connectionBusy&&!e.optBoolean("retrying")&&connectionDialog!=null&&connectionDialog.dialog.isShowing())finishConnectionError(message);
@@ -505,7 +521,7 @@ public class MainActivity extends Activity {
      String action=pending.remove(id),target=requestThreads.remove(id),device=requestDevices.remove(id);
      Integer requestGeneration=requestGenerations.remove(id);
      if(action==null)return;
-     android.util.Log.i("CodexSync","response "+action+" ok="+frame.optBoolean("ok"));
+     android.util.Log.i("AIAnywhere","response "+action+" ok="+frame.optBoolean("ok"));
      if(action.startsWith("phone.shell.")) {
        if(selectedDeviceId.equals(device))phoneShell.handleResponse(id,frame.optBoolean("ok"));
        return;
@@ -525,9 +541,44 @@ public class MainActivity extends Activity {
        }
        return;
      }
+     if(action.equals("connector.status")) {
+       if(selectedDeviceId.equals(device)&&frame.optBoolean("ok")) {
+         JSONObject statusData=frame.optJSONObject("data");
+         if(statusData!=null)applyConnectorStatus(statusData);
+       }
+       return;
+     }
+     if(action.equals("approval.respond")) {
+       if(selectedDeviceId.equals(device)) {
+         if(frame.optBoolean("ok")) {
+           activeApproval=null;promptedApprovalId="";dismissApprovalDialog();showApprovalStatus(false,null);
+           notice("已处理审批，正在继续执行…");
+           refreshApprovalStatus();scheduleHistory(200);
+         } else {
+           notice("审批提交失败："+frame.optString("error","请重试"));
+         }
+       }
+       return;
+     }
      if(action.equals("turn.start")) {
        String error=frame.optString("error","电脑未接受指令");
        boolean ok=frame.optBoolean("ok");
+       if(id.equals(newSessionRequestId)) {
+         newSessionRequestId="";
+         String createdThreadId=ok&&frame.optJSONObject("data")!=null?frame.optJSONObject("data").optString("threadId",""):"";
+         String pendingText=newSessionPendingText;newSessionPendingText="";
+         if(ok&&!createdThreadId.isEmpty()) {
+           adoptNewSession(createdThreadId,pendingText);
+           if(!pendingText.isEmpty()){Set<String> emptyBaseline=new HashSet<>();sends.begin(id,device,createdThreadId,pendingText,emptyBaseline);sends.succeed(id);}
+           renderConversation(true);notice("已创建会话，正在等待回复…");
+           call("sessions.list",new JSONObject());scheduleHistory(250);
+         } else {
+           if(selectedDeviceId.equals(device)) {
+             showNoConversation();notice(sendError(error));
+           }
+         }
+         return;
+       }
        if(ok)sends.succeed(id);
        else if(deliveryUncertain(error))sends.uncertain(id,error);
        else sends.fail(id,error);
@@ -553,8 +604,18 @@ public class MainActivity extends Activity {
        JSONObject state=frame.optJSONObject("data");
        if(id.equals(approvalStatusRequest)&&frame.optBoolean("ok")&&state!=null&&!state.optBoolean("desktopStatusUnavailable")){
          JSONArray approvals=state.optJSONArray("approvals");
-         boolean waiting=state.optJSONObject("externalApproval")!=null||(approvals!=null&&approvals.length()>0);
-         showApprovalStatus(waiting);
+         JSONObject first=approvals!=null&&approvals.length()>0?approvals.optJSONObject(0):null;
+         boolean actionable=first!=null&&first.optBoolean("actionable",true)&&!first.optString("approvalId").isEmpty();
+         boolean external=state.optJSONObject("externalApproval")!=null||(first!=null&&!actionable);
+         if(actionable) {
+           activeApproval=first;
+           showApprovalStatus(true,first);
+           if(!first.optString("approvalId").equals(promptedApprovalId))openApprovalDialog(first);
+         } else if(external) {
+           activeApproval=null;dismissApprovalDialog();showApprovalStatus(true,null);
+         } else {
+           activeApproval=null;promptedApprovalId="";dismissApprovalDialog();showApprovalStatus(false,null);
+         }
        }
        return;
      }
@@ -578,7 +639,7 @@ public class MainActivity extends Activity {
        if(!streamText.isEmpty())for(ConversationHistory.Message row:rows)
          if("assistant".equals(row.kind)&&row.text.contains(streamText)){streamText="";streamTurnId="";break;}
        if(changed||forceHistoryBottom){renderConversation(forceHistoryBottom);forceHistoryBottom=false;}
-       android.util.Log.i("CodexSync","history rows="+rows.size()+" changed="+changed);
+       android.util.Log.i("AIAnywhere","history rows="+rows.size()+" changed="+changed);
        if(streamText.isEmpty())notice(rows.isEmpty()?"会话暂无文字记录":"已同步 "+rows.size()+" 条消息 · 自动更新中");
        boolean trailing=historyDirty;historyDirty=false;
        if(trailing)scheduleHistory(200);else scheduleNextHistory();
@@ -592,7 +653,7 @@ public class MainActivity extends Activity {
      }
    } catch(Exception error) {
      historyRequestId="";notice("会话同步失败，请点击刷新重试。");
-     android.util.Log.w("CodexSync","Could not apply frame: "+error.getClass().getSimpleName());
+     android.util.Log.w("AIAnywhere","Could not apply frame: "+error.getClass().getSimpleName());
      scheduleHistory(HISTORY_RETRY_INTERVAL_MS);
    }
  }
@@ -601,7 +662,7 @@ public class MainActivity extends Activity {
    if(!ready){notice("请先连接并选择电脑");return null;}
    String id=UUID.randomUUID().toString();pending.put(id,action);requestThreads.put(id,thread);
    requestDevices.put(id,selectedDeviceId);requestGenerations.put(id,generation);
-   android.util.Log.i("CodexSync","request "+action);
+   android.util.Log.i("AIAnywhere","request "+action);
    js("request("+JSONObject.quote(id)+","+JSONObject.quote(action)+","+payload.toString()+")");
    syncHandler.postDelayed(()->{
      if(pending.containsKey(id))failRequest(id,"请求尚未确认，请查看同步状态；不会自动重复发送。",true);
@@ -631,6 +692,11 @@ public class MainActivity extends Activity {
      return;
    }
    if(action.equals("turn.start")) {
+     if(id.equals(newSessionRequestId)) {
+       newSessionRequestId="";newSessionPendingText="";
+       if(selectedDeviceId.equals(device)){showNoConversation();notice(message);}
+       return;
+     }
      if(uncertain)sends.uncertain(id,message);else sends.fail(id,message);
      if(!uncertain)restoreRejectedDraft(device,target,id);
      if(thread.equals(target)&&selectedDeviceId.equals(device)){renderConversation(false);notice(message);}
@@ -656,7 +722,8 @@ public class MainActivity extends Activity {
  }
 
  void invalidateDeviceConnection() {
-   showApprovalStatus(false);
+   showApprovalStatus(false,null);activeApproval=null;promptedApprovalId="";dismissApprovalDialog();
+   resetAgentStatus();
    ready=false;selectingDevice=false;generation++;
    if(sessionRefresh!=null)renderSessionRows(true);
    phoneShell.disconnect(false);
@@ -740,7 +807,8 @@ public class MainActivity extends Activity {
  }
 
  void selectComputer(String id,String label) {
-     showApprovalStatus(false);
+     showApprovalStatus(false,null);activeApproval=null;promptedApprovalId="";dismissApprovalDialog();
+     resetAgentStatus();
      phoneShell.disconnect(ready);
      prefs.edit().putString(draftKey(),draft.getText().toString()).apply();
      accounts.close();models.select("",false);sends.disconnect(selectedDeviceId);generation++;cancelHistoryPoll();historyRequestId="";historyDirty=false;
@@ -773,9 +841,15 @@ public class MainActivity extends Activity {
    js("if (typeof watchTaskNotifications === 'function') watchTaskNotifications("+JSONObject.quote(notifications.canNotify()?thread:"")+","+refresh+")");
  }
 
- void showApprovalStatus(boolean waiting){
-   approvalStatus.setText(waiting?"这段会话仍有待处理请求，请到电脑或 Web 查看。":"");
-   approvalStatus.setVisibility(waiting?View.VISIBLE:View.GONE);
+ void showApprovalStatus(boolean waiting,JSONObject approval){
+   if(!waiting){approvalStatus.setText("");approvalStatus.setVisibility(View.GONE);return;}
+   if(approval!=null&&!approval.optString("approvalId").isEmpty()){
+     String summary=approval.optString("summary","").trim();
+     approvalStatus.setText(summary.isEmpty()?"有待处理审批，点击处理":"待审批（点此处理）："+summary);
+   } else {
+     approvalStatus.setText("这段会话仍有待处理请求，请到电脑或 Web 查看。");
+   }
+   approvalStatus.setVisibility(View.VISIBLE);
  }
 
  void refreshApprovalStatus(){
@@ -832,7 +906,7 @@ public class MainActivity extends Activity {
    else if(event.equals("turn.ended")) {String reason=payload.optString("reason"), turn=payload.optString("turnId");if(!turn.isEmpty()&&(reason.equals("completed")||reason.equals("failed"))){kind=reason;id="turn:"+turn;}}
    else if(event.equals("approval.requested")){String key=payload.optString("approvalId");if(!key.isEmpty()){kind="approval";id="approval:"+payload.optString("turnId")+":"+key;}}
    else if(event.equals("turn.questions")){String key=payload.optString("itemId");if(!key.isEmpty()){kind="input";id="input:"+key;}}
-   if(!target.isEmpty()&&!id.isEmpty()&&!kind.isEmpty())notifications.publish(relay,selectedDeviceId,target,id,kind);
+   if(!target.isEmpty()&&!id.isEmpty()&&!kind.isEmpty())notifications.publish(relay,selectedDeviceId,target,id,kind,agentLabel);
  }
 
  @Override protected void onNewIntent(Intent intent){
@@ -886,6 +960,15 @@ public class MainActivity extends Activity {
    LinearLayout.LayoutParams refreshLayout = new LinearLayout.LayoutParams(-2, -2);
    refreshLayout.setMarginEnd(dp(6));
    heading.addView(sessionRefresh, refreshLayout);
+   Button newSessionBtn = button("新建", () -> {
+     if (!ready) { notice("请先连接电脑"); return; }
+     drawer.dismiss();
+     openNewSessionDialog();
+   });
+   newSessionBtn.setContentDescription("新建会话");
+   LinearLayout.LayoutParams newLayout = new LinearLayout.LayoutParams(-2, -2);
+   newLayout.setMarginEnd(dp(6));
+   heading.addView(newSessionBtn, newLayout);
    Button close = button("×", drawer::dismiss);
    close.setTextSize(23);
    close.setPadding(0, 0, 0, 0);
@@ -1088,8 +1171,8 @@ public class MainActivity extends Activity {
      sheet.content.addView(popupUi.label("当前会话暂时无法修改权限。请在任务结束后重试，或在电脑端调整。"));
      sheet.setPrimary("知道了",sheet::dismiss);sheet.show();return;
    }
-   String[] modes=config.optBoolean("allowFullAccess")?new String[]{"ask","auto","full"}:new String[]{"ask","auto"};
-   String[] details={"需要授权时由你确认，再继续执行。", "由 Codex 自动审核权限请求。", "允许在电脑用户权限范围内执行命令和访问文件。"};
+   String[] modes=(config.optBoolean("allowFullAccess")||connectorAllowFullAccess)?new String[]{"ask","auto","full"}:new String[]{"ask","auto"};
+   String[] details={"需要授权时由你确认，再继续执行。", "由 " + agentLabel + " 自动审核权限请求。", "允许在电脑用户权限范围内执行命令和访问文件。"};
    int initial=-1;
    for(int i=0;i<modes.length;i++)if(modes[i].equals(config.optString("mode")))initial=i;
    final int[] selected={initial};
@@ -1122,7 +1205,7 @@ public class MainActivity extends Activity {
      };
      if("full".equals(mode)) {
        DialogUi.Sheet confirm=popupUi.create("权限确认", "启用完全访问？", "此设置仅应用于当前会话。");
-       confirm.content.addView(popupUi.label("Codex 将能在当前电脑用户的权限范围内执行命令和访问文件。"));
+       confirm.content.addView(popupUi.label(agentLabel + " 将能在当前电脑用户的权限范围内执行命令和访问文件。"));
        confirm.setSecondary("返回",confirm::dismiss);
        confirm.setPrimary("确认启用",()->{confirm.dismiss();save.run();});confirm.show();
      } else save.run();
@@ -1132,7 +1215,7 @@ public class MainActivity extends Activity {
 
 
  void openConversation(JSONObject item) {
-   showApprovalStatus(false);
+   showApprovalStatus(false,null);activeApproval=null;promptedApprovalId="";dismissApprovalDialog();
    prefs.edit().putString(draftKey(),draft.getText().toString()).apply();
    generation++;thread=item.optString("id");conversationTitle=item.optString("title",item.optString("name","会话"));
    models.select(thread,ready);
@@ -1197,16 +1280,30 @@ public class MainActivity extends Activity {
  void handleLiveEvent(JSONObject frame) {
    JSONObject payload=frame.optJSONObject("payload");
    String target=payload==null?"":payload.optString("threadId");
+   String event=frame.optString("event");
+   if(event.equals("turn.started")&&payload!=null&&thread.isEmpty()&&!newSessionRequestId.isEmpty()&&newSessionRequestId.equals(frame.optString("requestId"))) {
+     if(!target.isEmpty())adoptNewSession(target,newSessionPendingText);
+   }
    if(!target.isEmpty()&&!target.equals(thread))return;
    if(thread.isEmpty())return;
-   String event=frame.optString("event");
-   if(event.equals("approval.requested")||event.equals("approval.resolved")
-      ||(event.equals("task.notification")&&payload!=null&&"approval".equals(payload.optString("kind")))
+   if(event.equals("approval.requested")&&payload!=null) {
+     String approvalId=payload.optString("approvalId");
+     if(!approvalId.isEmpty()){
+       try {
+         JSONObject item=new JSONObject().put("approvalId",approvalId).put("threadId",target.isEmpty()?thread:target)
+             .put("kind",payload.optString("kind","action")).put("summary",payload.optString("summary","")).put("actionable",true);
+         activeApproval=item;showApprovalStatus(true,item);
+         if(!approvalId.equals(promptedApprovalId))openApprovalDialog(item);
+       } catch(JSONException ignored){}
+     }
+   } else if(event.equals("approval.resolved")) {
+     activeApproval=null;promptedApprovalId="";dismissApprovalDialog();showApprovalStatus(false,null);
+   } else if((event.equals("task.notification")&&payload!=null&&"approval".equals(payload.optString("kind")))
       ||(event.equals("desktop.state")&&approvalStatus.getVisibility()==View.VISIBLE))refreshApprovalStatus();
    if(event.equals("turn.delta")&&payload!=null) {
      String turn=payload.optString("turnId");
      if(!turn.equals(streamTurnId)){streamTurnId=turn;streamText="";}
-     streamText+=payload.optString("delta");renderConversation(false);notice("Codex 正在回复…");
+     streamText+=payload.optString("delta");renderConversation(false);notice(agentLabel+" 正在回复…");
    } else if(event.equals("turn.final")&&payload!=null) {
      streamTurnId=payload.optString("turnId");streamText=payload.optString("text",streamText);
      renderConversation(false);
@@ -1234,21 +1331,32 @@ public class MainActivity extends Activity {
  }
 
  private void updateConversationHeader() {
+   String fallback = "antigravity".equals(agentId) ? "Antigravity · AI Anywhere" : "AI Anywhere";
    appTitle.setText(thread.isEmpty() || conversationTitle.trim().isEmpty()
-       ? "Codex Anywhere" : conversationTitle);
+       ? fallback : conversationTitle);
  }
 
  private void showNoConversation() {
-   showHistoryPlaceholder("尚未选择会话", "在会话列表中打开记录，继续发送消息。");
+   showHistoryPlaceholder("尚未选择会话", ready ? "打开会话列表或新建会话，开始发送指令。" : "在会话列表中打开记录，继续发送消息。");
+   LinearLayout actions = new LinearLayout(this);
+   actions.setOrientation(LinearLayout.HORIZONTAL);
    welcomeAction = button("", () -> {
      if (ready) openSessions();
      else if (relayAuthenticated) devices();
      else connection();
    });
+   actions.addView(welcomeAction);
+   secondaryWelcomeAction = button("新建会话", this::openNewSessionDialog);
+   LinearLayout.LayoutParams secLayout = new LinearLayout.LayoutParams(-2, -2);
+   secLayout.setMarginStart(dp(8));
+   secLayout.topMargin = dp(5);
+   secondaryWelcomeAction.setLayoutParams(secLayout);
+   secondaryWelcomeAction.setVisibility(ready ? View.VISIBLE : View.GONE);
+   actions.addView(secondaryWelcomeAction);
    LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-2, -2);
-   layout.setMarginStart(dp(10));
+   layout.setMarginStart(dp(7));
    layout.topMargin = dp(4);
-   body.addView(welcomeAction, layout);
+   body.addView(actions, layout);
    styleWelcomeAction();
    updateWelcomeAction();
  }
@@ -1257,6 +1365,7 @@ public class MainActivity extends Activity {
    welcomeAction.setTextColor(palette.onAccent);
    welcomeAction.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
    welcomeAction.setBackground(buttonSurface(palette.accent, 14));
+   if (secondaryWelcomeAction != null) styleButton(secondaryWelcomeAction);
  }
 
  private void updateWelcomeAction() {
@@ -1264,11 +1373,15 @@ public class MainActivity extends Activity {
      String label = ready ? "打开会话列表" : relayAuthenticated ? "选择电脑" : "连接电脑";
      if (!label.contentEquals(welcomeAction.getText())) welcomeAction.setText(label);
    }
+   if (secondaryWelcomeAction != null) {
+     secondaryWelcomeAction.setVisibility(ready ? View.VISIBLE : View.GONE);
+   }
  }
 
  void showHistoryPlaceholder(String title,String detail) {
    updateConversationHeader();
    welcomeAction = null;
+   secondaryWelcomeAction = null;
    body.removeAllViews();
    TextView heading = text(title, 22);
    heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -1289,6 +1402,7 @@ public class MainActivity extends Activity {
    int oldY=historyScroll.getScrollY();
    boolean following=forceBottom||body.getHeight()-oldY-historyScroll.getHeight()<dp(100);
    welcomeAction = null;
+   secondaryWelcomeAction = null;
    body.removeAllViews();
    for(ConversationHistory.Message row:historyMessages)addMessage(row.kind,row.text,"");
    for(SendLedger.Entry entry:sends.entries(selectedDeviceId,thread)) {
@@ -1310,7 +1424,7 @@ public class MainActivity extends Activity {
    LinearLayout card=new LinearLayout(this);card.setOrientation(1);
    boolean user=kind.equals("user");
    if (user) card.setTag(HistoryTone.USER_CARD);
-   TextView role=text(user?"你":kind.equals("assistant")?"Codex":kind.equals("progress")?"任务进度":"会话提示",12);
+   TextView role=text(user?"你":kind.equals("assistant")?agentLabel:kind.equals("progress")?"任务进度":"会话提示",12);
    role.setTextIsSelectable(false);
    role.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
    role.setPadding(dp(13),dp(10),dp(13),0);
@@ -1500,5 +1614,209 @@ public class MainActivity extends Activity {
 
 protected void onResume(){super.onResume();foreground=true;if(accounts!=null)accounts.setForeground(true);if(phoneShell!=null)phoneShell.setForeground(true);if(engine!=null){engine.onResume();if(engineLoaded)js("setForeground(true)");}updateNotificationWatch();if(ready&&!thread.isEmpty())scheduleHistory(0);}
 protected void onPause(){foreground=false;if(accounts!=null)accounts.setForeground(false);if(phoneShell!=null)phoneShell.setForeground(false);if(engineLoaded)js("setForeground(false)");cancelHistoryPoll();if(draft!=null&&prefs!=null)prefs.edit().putString(draftKey(),draft.getText().toString()).apply();super.onPause();}
-protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)models.select("",false);if(phoneShell!=null)phoneShell.close();syncHandler.removeCallbacksAndMessages(null);dismissDeviceSheet();if(connectionDialog!=null)connectionDialog.dismiss();if(sessionDrawer!=null)sessionDrawer.dismiss();if(actionsSheet!=null)actionsSheet.dismiss();engine.destroy();super.onDestroy();}
+protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)models.select("",false);if(phoneShell!=null)phoneShell.close();dismissApprovalDialog();syncHandler.removeCallbacksAndMessages(null);dismissDeviceSheet();if(connectionDialog!=null)connectionDialog.dismiss();if(sessionDrawer!=null)sessionDrawer.dismiss();if(actionsSheet!=null)actionsSheet.dismiss();engine.destroy();super.onDestroy();}
+
+ private void resetAgentStatus() {
+   agentId = "codex";
+   agentLabel = "Codex";
+   agentTierName = "";
+   accountControlAvailable = true;
+   connectorAllowFullAccess = false;
+   allowedRoots.clear();
+   newSessionRequestId = "";
+   newSessionPendingText = "";
+   newSessionPendingCwd = "";
+   updateConversationHeader();
+ }
+
+ private void applyConnectorStatus(JSONObject data) {
+   String nextAgent = data.optString("agent", "codex").trim();
+   agentId = nextAgent.isEmpty() ? "codex" : nextAgent;
+   String nextLabel = data.optString("agentLabel", "").trim();
+   agentLabel = !nextLabel.isEmpty() ? nextLabel : ("antigravity".equals(agentId) ? "Antigravity" : "Codex");
+   JSONObject caps = data.optJSONObject("capabilities");
+   accountControlAvailable = caps == null || caps.optBoolean("accountControl", !"antigravity".equals(agentId));
+   connectorAllowFullAccess = caps != null && caps.optBoolean("fullAccess", false);
+   JSONObject details = data.optJSONObject("agentDetails");
+   JSONObject tier = details != null ? details.optJSONObject("tier") : null;
+   agentTierName = tier != null ? tier.optString("name", "") : "";
+   allowedRoots.clear();
+   JSONArray roots = data.optJSONArray("allowedRoots");
+   if (roots != null) {
+     for (int i = 0; i < roots.length(); i++) {
+       String path = roots.optString(i, "").trim();
+       if (!path.isEmpty()) allowedRoots.add(path);
+     }
+   }
+   updateConversationHeader();
+   if (!thread.isEmpty()) renderConversation(false);
+   else if (welcomeAction != null) updateWelcomeAction();
+ }
+
+ private void openAgentInfo() {
+   DialogUi.Sheet sheet = popupUi.create("执行后端", agentLabel, "当前电脑由 " + agentLabel + " 驱动，登录凭据由电脑端 CLI 管理。");
+   if (!agentTierName.isEmpty()) {
+     sheet.content.addView(popupUi.label("账号等级：" + agentTierName));
+   }
+   if (!allowedRoots.isEmpty()) {
+     StringBuilder paths = new StringBuilder("允许的工作目录：");
+     for (String root : allowedRoots) paths.append('\n').append(root);
+     sheet.content.addView(popupUi.label(paths.toString()));
+   }
+   sheet.setPrimary("关闭", sheet::dismiss);
+   sheet.show();
+ }
+
+ private void dismissApprovalDialog() {
+   if (approvalDialog != null) {
+     DialogUi.Sheet dialog = approvalDialog;
+     approvalDialog = null;
+     dialog.dismiss();
+   }
+ }
+
+ private void openApprovalDialog(JSONObject item) {
+   if (item == null || !ready) return;
+   String approvalId = item.optString("approvalId", "");
+   if (approvalId.isEmpty()) return;
+   promptedApprovalId = approvalId;
+   dismissApprovalDialog();
+   String kind = item.optString("kind", "action");
+   String kindLabel = "command".equals(kind) ? "命令执行审批"
+       : "file-change".equals(kind) ? "文件修改审批"
+       : "mcp-tool".equals(kind) ? "MCP 工具审批" : "操作审批";
+   DialogUi.Sheet sheet = popupUi.create(agentLabel, kindLabel, "确认是否允许执行此操作。");
+   approvalDialog = sheet;
+   sheet.dialog.setOnDismissListener(ignored -> { if (approvalDialog == sheet) approvalDialog = null; });
+   String summary = item.optString("summary", "").trim();
+   TextView detail = text(summary.isEmpty() ? kindLabel : summary, 14);
+   detail.setPadding(dp(10), dp(10), dp(10), dp(10));
+   detail.setBackground(surface(palette.cardSurface, 12));
+   sheet.content.addView(detail, new LinearLayout.LayoutParams(-1, -2));
+   sheet.setSecondary("拒绝", () -> respondApproval(approvalId, false));
+   sheet.setPrimary("允许", () -> respondApproval(approvalId, true));
+   sheet.show();
+ }
+
+ private void respondApproval(String approvalId, boolean approved) {
+   if (!ready) { notice("电脑连接已断开"); return; }
+   try {
+     call("approval.respond", new JSONObject()
+         .put("approvalId", approvalId)
+         .put("threadId", thread)
+         .put("approved", approved));
+     dismissApprovalDialog();
+     notice(approved ? "已发送允许决定…" : "已发送拒绝决定…");
+   } catch (JSONException ignored) {}
+ }
+
+ private void adoptNewSession(String createdThreadId, String promptText) {
+   if (createdThreadId == null || createdThreadId.isEmpty()) return;
+   if (thread.equals(createdThreadId)) return;
+   thread = createdThreadId;
+   String firstLine = promptText == null ? "" : promptText.split("\\r?\\n", 2)[0].trim();
+   if (firstLine.length() > 80) firstLine = firstLine.substring(0, 80);
+   conversationTitle = firstLine.isEmpty() ? "新会话" : firstLine;
+   prefs.edit().putString("thread:" + selectedDeviceId, thread)
+       .putString("title:" + selectedDeviceId, conversationTitle).apply();
+   historyMessages = new ArrayList<>();
+   historySignature = "";
+   historyLoaded = true;
+   streamText = "";
+   streamTurnId = "";
+   models.select(thread, ready);
+   updateNotificationWatch();
+   updateConversationHeader();
+ }
+
+ private void openNewSessionDialog() {
+   if (!ready) { notice("请先连接电脑"); return; }
+   List<String> candidates = new ArrayList<>();
+   Set<String> seen = new HashSet<>();
+   String savedCwd = prefs.getString("newSessionCwd:" + selectedDeviceId, "").trim();
+   if (!savedCwd.isEmpty() && seen.add(savedCwd.toLowerCase(Locale.ROOT))) candidates.add(savedCwd);
+   for (String root : allowedRoots) {
+     if (root != null && !root.trim().isEmpty() && seen.add(root.trim().toLowerCase(Locale.ROOT))) candidates.add(root.trim());
+   }
+   for (int i = 0; i < sessionCatalog.length() && candidates.size() < 6; i++) {
+     JSONObject s = sessionCatalog.optJSONObject(i);
+     String cwd = s == null ? "" : s.optString("cwd", "").trim();
+     if (!cwd.isEmpty() && seen.add(cwd.toLowerCase(Locale.ROOT))) candidates.add(cwd);
+   }
+   String initialCwd = candidates.isEmpty() ? "" : candidates.get(0);
+   DialogUi.Sheet sheet = popupUi.create(agentLabel, "新建会话", "选择项目目录并发送第一条消息。");
+   if (!candidates.isEmpty()) sheet.content.addView(popupUi.label("可用工作目录"));
+   EditText cwdField = popupUi.field("例如 D:\\project", initialCwd, false);
+   LinearLayout candidateBox = new LinearLayout(this);
+   candidateBox.setOrientation(LinearLayout.VERTICAL);
+   final String[] chosenCwd = {initialCwd};
+   final Runnable[] drawCandidates = new Runnable[1];
+   drawCandidates[0] = () -> {
+     candidateBox.removeAllViews();
+     for (String dir : candidates) {
+       candidateBox.addView(popupUi.actionCard(sessionWorkspaceName(dir), dir,
+           dir.equalsIgnoreCase(chosenCwd[0]), () -> {
+             chosenCwd[0] = dir;
+             cwdField.setText(dir);
+             drawCandidates[0].run();
+           }));
+     }
+   };
+   if (!candidates.isEmpty()) {
+     drawCandidates[0].run();
+     sheet.content.addView(candidateBox);
+   }
+   sheet.content.addView(popupUi.label("项目目录"));
+   sheet.content.addView(cwdField);
+   sheet.content.addView(popupUi.label("第一条消息"));
+   EditText promptField = popupUi.field("告诉 " + agentLabel + " 要做什么…", "", true);
+   sheet.content.addView(promptField);
+   String[] modes = connectorAllowFullAccess ? new String[]{"ask", "auto", "full"} : new String[]{"ask", "auto"};
+   final String[] selectedMode = {"ask"};
+   sheet.content.addView(popupUi.label("执行权限"));
+   LinearLayout modeBox = new LinearLayout(this);
+   modeBox.setOrientation(LinearLayout.VERTICAL);
+   final Runnable[] drawModes = new Runnable[1];
+   drawModes[0] = () -> {
+     modeBox.removeAllViews();
+     for (String m : modes) {
+       modeBox.addView(popupUi.actionCard(permissionName(m), null, m.equals(selectedMode[0]), () -> {
+         selectedMode[0] = m;
+         drawModes[0].run();
+       }));
+     }
+   };
+   drawModes[0].run();
+   sheet.content.addView(modeBox);
+   sheet.setSecondary("取消", sheet::dismiss);
+   sheet.setPrimary("创建并发送", () -> {
+     if (!ready) { sheet.setError("电脑连接已断开，请重试。"); return; }
+     String cwd = cwdField.getText().toString().trim();
+     String textVal = promptField.getText().toString().trim();
+     if (cwd.isEmpty()) { sheet.setError("请填写工作目录。"); cwdField.requestFocus(); return; }
+     if (textVal.isEmpty()) { sheet.setError("请输入第一条消息。"); promptField.requestFocus(); return; }
+     try {
+       JSONObject payload = new JSONObject().put("threadId", "").put("cwd", cwd).put("text", textVal)
+           .put("permissionMode", selectedMode[0]);
+       String id = call("turn.start", payload);
+       if (id == null) return;
+       newSessionRequestId = id;
+       newSessionPendingText = textVal;
+       newSessionPendingCwd = cwd;
+       prefs.edit().putString("newSessionCwd:" + selectedDeviceId, cwd).apply();
+       thread = "";
+       historyMessages = new ArrayList<>();
+       historySignature = "";
+       historyLoaded = false;
+       streamText = "";
+       streamTurnId = "";
+       conversationTitle = "";
+       sheet.dismiss();
+       showHistoryPlaceholder("正在创建会话…", "已发送到 " + agentLabel + "，等待返回结果。");
+     } catch (JSONException ex) {
+       sheet.setError("无法发起请求，请重试。");
+     }
+   });
+   sheet.show();
+ }
 }

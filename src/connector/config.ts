@@ -1,14 +1,21 @@
-import { delimiter } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 import { normalizeAuthDeviceId } from '../shared/auth.js';
 import { normalizeBridgeUrl } from '../shared/protocol.js';
+
+export type ConnectorAgent = 'codex' | 'antigravity';
 
 export type ConnectorConfig = {
   token: string;
   url: string;
   deviceId: string;
   deviceLabel: string;
+  agent: ConnectorAgent;
   mode: 'desktop' | 'headless';
   codexBin: string;
+  antigravityBin: string;
+  antigravityAppDataDir: string;
+  stateDir: string;
   allowedRoots: string[];
   networkAccess: boolean;
   allowFullAccess: boolean;
@@ -35,19 +42,34 @@ export function loadConnectorConfig(
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .trim()
     .slice(0, 80) || deviceId;
+  const configuredAgent = String(environment.BRIDGE_AGENT || 'codex').trim().toLowerCase();
+  if (configuredAgent !== 'codex' && configuredAgent !== 'antigravity') {
+    throw new Error('BRIDGE_AGENT must be codex or antigravity');
+  }
+  const agent: ConnectorAgent = configuredAgent;
   const configuredMode = String(environment.CODEX_CONNECTOR_MODE || '').trim().toLowerCase();
   if (configuredMode && configuredMode !== 'desktop' && configuredMode !== 'headless') {
     throw new Error('CODEX_CONNECTOR_MODE must be desktop or headless');
   }
+  const configuredStateDir = String(environment.BRIDGE_STATE_DIR || '').trim();
+  const stateDir = configuredStateDir
+    ? resolve(configuredStateDir)
+    : agent === 'antigravity'
+      ? join(homedir(), '.aianywhere', 'antigravity')
+      : join(homedir(), '.aianywhere');
 
   return {
     token,
     url: normalizeBridgeUrl(environment.BRIDGE_URL || 'ws://127.0.0.1:3300/ws'),
     deviceId,
     deviceLabel,
+    agent,
     mode: configuredMode === 'desktop' || configuredMode === 'headless'
-      ? configuredMode : platform === 'win32' ? 'desktop' : 'headless',
+      ? configuredMode : agent === 'antigravity' ? 'headless' : platform === 'win32' ? 'desktop' : 'headless',
     codexBin: String(environment.CODEX_BIN || 'codex').trim() || 'codex',
+    antigravityBin: String(environment.ANTIGRAVITY_BIN || 'agy').trim() || 'agy',
+    antigravityAppDataDir: String(environment.ANTIGRAVITY_APP_DATA_DIR || '').trim(),
+    stateDir,
     allowedRoots: configuredAllowedRoots.length ? configuredAllowedRoots : [workingDirectory],
     networkAccess: environment.CODEX_NETWORK_ACCESS === '1',
     allowFullAccess: environment.CODEX_ALLOW_FULL_ACCESS === '1',

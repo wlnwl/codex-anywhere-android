@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](../docs/release-0.4.5.md) · [Documentation index](../docs/README.md)
 
-This extension is an **experimental add-on** for Codex Anywhere, disabled by default. It requires a separate
+This extension is an **experimental add-on** for AI Anywhere, disabled by default. It requires a separate
 build and installation plus explicit Relay configuration; page control also needs Connector and MCP setup. Normal session features do
 not require it; its configuration, interactions, and compatibility may still change.
 
@@ -111,8 +111,8 @@ page, then reopen the popup and check whether any new errors appear.
    the extension build alone does not deploy or restart the Relay.
 2. On each selected Connector host, set `BRIDGE_BROWSER_ENDPOINT_FILE` to an **absolute private state path**
    outside the repository, static Web root and shared directories. Example:
-   `/home/YOUR_USER/.codex-anywhere/browser-ecs.json`, or
-   `C:\Users\YOUR_USER\.codex-anywhere\browser-pc.json`. On Windows, restrict directory ACLs to the runtime
+   `/home/YOUR_USER/.aianywhere/browser-ecs.json`, or
+   `C:\Users\YOUR_USER\.aianywhere\browser-pc.json`. On Windows, restrict directory ACLs to the runtime
    user and administrators. Start the matching Connector with this setting. It creates a private loopback
    port/token file; never share it. Without the setting, browser control remains disabled.
    With the Windows login launcher, persist that absolute path as `browserEndpointFile` in private

@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;

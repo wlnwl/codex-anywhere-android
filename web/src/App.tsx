@@ -186,6 +186,7 @@ const PairingDialog = lazy(() => import('./pairing-dialog').then((module) => ({
   default: module.PairingDialog,
 })));
 const AccountDialog = lazy(() => import('./account-dialog').then(({ AccountDialog }) => ({ default: AccountDialog })));
+const DotDialog = lazy(() => import('./dot-dialog').then(({ DotDialog }) => ({ default: DotDialog })));
 
 function loadSessionAttention(environmentId = DEFAULT_ENVIRONMENT_ID): SessionAttentionState {
   try {
@@ -309,6 +310,14 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const [newSessionDialogOpen, setNewSessionDialogOpen] = useState(false);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [accountEnvironmentId, setAccountEnvironmentId] = useState<string | null>(null);
+  const [dotEnvironmentId, setDotEnvironmentId] = useState<string | null>(null);
+  const [dotOpen, setDotOpen] = useState(false);
+  useEffect(() => {
+    if (!authenticated) {
+      setDotEnvironmentId(null);
+      setDotOpen(false);
+    }
+  }, [authenticated]);
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; title: string; environment: string; cancelPendingApproval?: boolean } | null>(null);
   const [lastArchived, setLastArchived] = useState<{ id: string; title: string; environment: string } | null>(null);
   const [restoringSession, setRestoringSession] = useState(false);
@@ -574,6 +583,17 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     }
     return request<T>(action, payload, options);
   }, [accountEnvironmentId, request]);
+  const requestDot = useCallback(<T,>(
+    action: string,
+    payload: Record<string, unknown>,
+    options?: RequestOptions,
+  ): Promise<T> => {
+    if (!dotEnvironmentId || dotEnvironmentId !== environmentIdRef.current
+      || !secureChannelRef.current?.isReady()) {
+      return Promise.reject(new Error('secure_channel_not_ready'));
+    }
+    return request<T>(action, payload, options);
+  }, [dotEnvironmentId, request]);
 
   const { fileDownload, downloadLocalFile, cancelFileDownload } = useFileTransfer({
     online, request, reportTimelineError, environmentIdRef, selectedRequestRef, connectorOnlineRef, secureChannelRef,
@@ -593,6 +613,9 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     openPermissionSettingsOnDesktop,
   } = useSessionConfiguration({ environmentId, online, threadId, request, desktopState,
     recoveryKey: `${connectionEpoch}:${resumeEpoch}:${isManagedSession ? 'appServer' : ''}` });
+  const agentLabel = connectorStatus?.agentLabel || (connectorStatus?.agent === 'antigravity' ? 'Antigravity' : 'Codex');
+  const accountControlAvailable = connectorStatus?.capabilities.accountControl !== false;
+  const steerSupported = connectorStatus?.capabilities.turnSteer !== false;
   const legacyAppServerAvailable = Boolean(threadId && !isManagedSession && connectorStatus?.capabilities.legacySessionAppServer);
   const legacyAppServerBusy = legacyAppServerAvailable && !running
     && (executionState === 'running' || executionState === 'waiting');
@@ -923,7 +946,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       });
     } else if (message.event === 'turn.error') {
       setTimeline(clearPendingCompactions);
-      const error = String(payload.error || t('Codex 运行错误', 'Codex execution error'));
+      const error = String(payload.error || t(`${agentLabel} 运行错误`, `${agentLabel} execution error`));
       addTimelineNotice({ kind: 'turnStatus', status: 'error', detail: error }, String(payload.turnId || ''));
       streamItemRef.current = null;
       activeTurnIdRef.current = '';
@@ -1573,6 +1596,8 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     closeNewSessionDialog();
     setRenameDialogOpen(false);
     setAccountEnvironmentId(null);
+    setDotEnvironmentId(null);
+    setDotOpen(false);
     setNewSessionCwd(() => {
       const stored = loadEnvironmentValue(NEW_SESSION_CWD_KEY, nextEnvironmentId) || '';
       return isTemporaryProjectPath(stored) ? '' : stored;
@@ -1601,6 +1626,9 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const beginNewSession = useCallback(() => {
     const savedMode = normalizePermissionMode(loadEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentIdRef.current));
     setNewSessionPermissionMode(savedMode === 'full' && !connectorStatus?.capabilities.fullAccess ? 'ask' : savedMode);
+    if (!newSessionCwd.trim() && connectorStatus?.allowedRoots?.[0]) {
+      setNewSessionCwd(connectorStatus.allowedRoots[0]);
+    }
     setNewSessionPrompt('');
     setNewSessionAttachment(null);
     setNewSessionError('');
@@ -1608,7 +1636,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     setSessionSearch('');
     setDrawerOpen(false);
     setNewSessionDialogOpen(true);
-  }, [connectorStatus?.capabilities.fullAccess]);
+  }, [connectorStatus?.allowedRoots, connectorStatus?.capabilities.fullAccess, newSessionCwd]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   const archiveSession = useCallback(async () => {
@@ -1808,7 +1836,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     const executionRoute = activeSession && activeSession.id === targetThreadId ? activeSession.executionRoute : undefined;
     const sendKey = JSON.stringify([environmentIdRef.current, targetThreadId || NEW_TURN_KEY]);
     const selectionVersion = selectedRequestRef.current;
-    const steering = canSteerOwnedTurn(
+    const steering = steerSupported && canSteerOwnedTurn(
       running, executionState, ownedTurnThreadId, targetThreadId,
     );
     const allowDesktopTextFallback = desktopTextFallbackAvailable && targetThreadId === threadId
@@ -1889,8 +1917,9 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         const imageMessage = buildImageMessage(text, uploaded);
         turnText = imageMessage.turnText;
         visibleText = imageMessage.visibleText;
-        if (isExistingSession && executionRoute !== 'appServer' && !legacyAppServerForTarget
-          && !steering && connectorStatus?.capabilities.desktopNativeImages) {
+        if ((isExistingSession && executionRoute !== 'appServer' && !legacyAppServerForTarget
+          && !steering && connectorStatus?.capabilities.desktopNativeImages)
+          || (!steering && connectorStatus?.capabilities.nativeImages)) {
           nativeImage = { path: uploaded.path };
           turnText = text || t('请查看这张图片。', 'Please inspect this image.');
           visibleText = turnText;
@@ -2260,6 +2289,13 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const existingProjects = useMemo(() => {
     const seen = new Set<string>();
     const projects: string[] = [];
+    for (const root of connectorStatus?.allowedRoots || []) {
+      const cwd = String(root || '').trim();
+      const key = cwd.toLocaleLowerCase();
+      if (!cwd || seen.has(key)) continue;
+      seen.add(key);
+      projects.push(cwd);
+    }
     for (const session of sessions) {
       const cwd = String(session.cwd || '').trim();
       const key = cwd.toLocaleLowerCase();
@@ -2268,11 +2304,11 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       projects.push(cwd);
     }
     return projects;
-  }, [sessions]);
+  }, [connectorStatus?.allowedRoots, sessions]);
   const selectedExistingProject = existingProjects.find((project) => (
     project.toLocaleLowerCase() === newSessionCwd.trim().toLocaleLowerCase()
   )) || '';
-  const steeringAvailable = canSteerOwnedTurn(
+  const steeringAvailable = steerSupported && canSteerOwnedTurn(
     running, executionState, ownedTurnThreadId, threadId,
   );
   const directDesktopDeliveryAvailable = !isManagedSession && !legacyComposerBusy && canSendToActiveDesktopTurn(
@@ -2302,9 +2338,9 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       <main className="login-shell">
         <div className="login-appearance"><AppearanceToggle /></div>
         <section className="login-card">
-          <div className="brand-mark">C</div>
+          <div className="brand-mark">A</div>
           <p className="eyebrow">PRIVATE BRIDGE</p>
-          <h1>{t('连接 Codex Anywhere', 'Connect to Codex Anywhere')}</h1>
+          <h1>{t('连接 AI Anywhere', 'Connect to AI Anywhere')}</h1>
           <p className="login-copy">{t('使用管理员生成的十分钟单次配对链接连接这台设备。', 'Connect this device with a ten-minute, single-use pairing link from the administrator.')}</p>
           <button type="button" className="pair-device-button" onClick={() => setPairingDialogOpen(true)}>
             {connecting ? t('连接中…', 'Connecting…') : t('输入配对链接', 'Enter pairing link')}
@@ -2358,6 +2394,12 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         <Suspense fallback={null}>
           <AccountDialog deviceLabel={environmentDisplayName(environmentId, environmentLabels)}
             request={requestAccount} onClose={closeAccounts} />
+        </Suspense>
+      )}
+      {dotEnvironmentId === environmentId && (
+        <Suspense fallback={null}>
+          <DotDialog key={environmentId} open={dotOpen} online={online}
+            request={requestDot} onClose={() => setDotOpen(false)} />
         </Suspense>
       )}
 
@@ -2427,13 +2469,14 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
                   onKeyDown={(event) => {
                     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submitNewSession();
                   }}
-                  placeholder={t('告诉 Codex 要做什么…', 'Tell Codex what to do…')}
+                  placeholder={t(`告诉 ${agentLabel} 要做什么…`, `Tell ${agentLabel} what to do…`)}
                 />
               </label>
               <div className="new-session-field new-session-permissions">
                 <span>{t('访问权限', 'Access permissions')}</span>
                 <PermissionModeControl
                   newSession
+                  agentLabel={agentLabel}
                   config={{
                     mode: newSessionPermissionMode, editable: true,
                     networkAccess: connectorStatus?.capabilities.networkAccess === true,
@@ -2523,7 +2566,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
           </button>
           <div className="conversation-heading">
             <div className="conversation-title">
-              <strong>{activeSession?.title || (threadId ? t('Codex 会话', 'Codex session') : creatingNewSession ? t('新会话', 'New session') : t('最近会话', 'Recent session'))}</strong>
+              <strong>{activeSession?.title || (threadId ? t(`${agentLabel} 会话`, `${agentLabel} session`) : creatingNewSession ? t('新会话', 'New session') : t('最近会话', 'Recent session'))}</strong>
               {threadId && (
                 <button
                   className="session-rename-button"
@@ -2573,6 +2616,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
                 config={permissionConfig}
                 loading={permissionConfigLoading}
                 disabled={!online || executionActive}
+                agentLabel={agentLabel}
                 onChange={savePermissionMode}
                 onRefresh={refreshPermissionConfig}
                 onOpenDesktop={openPermissionSettingsOnDesktop}
@@ -2582,7 +2626,17 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
           </div>
           <div className="topbar-actions">
             <AppearanceToggle />
-            <button
+            {(connectorStatus?.capabilities.dot === true || dotEnvironmentId === environmentId) && (
+              <button type="button" className="account-trigger" aria-haspopup="dialog"
+                title={t('打开 Dot', 'Open Dot')}
+                onClick={() => { setDotEnvironmentId(environmentId); setDotOpen(true); }}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2.3" fill="currentColor" stroke="none" />
+                </svg>
+                <span>Dot</span>
+              </button>
+            )}
+            {accountControlAvailable && <button
               type="button"
               className="account-trigger"
               aria-haspopup="dialog"
@@ -2597,7 +2651,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
                 <path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1" strokeLinecap="round" />
               </svg>
               <span>{t('账号', 'Account')}</span>
-            </button>
+            </button>}
             <PresenceIndicator
               online={online}
               executionState={executionState}
@@ -2742,7 +2796,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
                   ? t('向当前任务追加指令…', 'Steer the current run…')
                   : directDesktopDeliveryAvailable
                     ? t('直接发送到当前任务…', 'Send to the current run…')
-                  : online ? t('发送给当前 Codex…', 'Send to the current Codex…') : t('当前执行环境离线', 'Current environment is offline')}
+                  : online ? t(`发送给当前 ${agentLabel}…`, `Send to the current ${agentLabel}…`) : t('当前执行环境离线', 'Current environment is offline')}
               disabled={!online || uploading}
             />
             <div className="composer-actions">

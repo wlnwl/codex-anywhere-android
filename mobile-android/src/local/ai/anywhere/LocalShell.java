@@ -1,4 +1,4 @@
-package local.codex.anywhere;
+package local.ai.anywhere;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -89,7 +89,7 @@ final class LocalShell {
             try {
                 if (cancelled) return capture.result(Status.CANCELLED, -1);
                 try { child.getOutputStream().close(); } catch (IOException ignored) { /* Child may already have exited. */ }
-                Thread reader = new Thread(() -> drain(child.getInputStream(), capture), "codex-phone-shell-output");
+                Thread reader = new Thread(() -> drain(child.getInputStream(), capture), "aianywhere-phone-shell-output");
                 reader.setDaemon(true);
                 reader.start();
                 boolean exited = child.waitFor(timeoutMs, TimeUnit.MILLISECONDS);

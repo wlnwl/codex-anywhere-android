@@ -4,21 +4,21 @@ import { friendlyError } from './app-utils';
 import type { PermissionMode } from '../../src/shared/permission-mode';
 import type { SessionPermissionConfig } from './app-types';
 
-const OPTIONS: Array<{ mode: PermissionMode; label: [string, string]; description: [string, string] }> = [
+const OPTIONS: Array<{ mode: PermissionMode; label: [string, string]; description: (agent: string) => [string, string] }> = [
   {
     mode: 'ask',
     label: ['请求批准', 'Ask for approval'],
-    description: ['编辑外部文件或访问网络等操作由你确认', 'You confirm actions such as external writes or network access'],
+    description: () => ['编辑外部文件或访问网络等操作由你确认', 'You confirm actions such as external writes or network access'],
   },
   {
     mode: 'auto',
     label: ['帮我批准', 'Auto review'],
-    description: ['由 Codex 审查操作，只把检测到的风险交给你', 'Codex reviews actions and escalates detected risks to you'],
+    description: (agent) => [`由 ${agent} 审查操作，只把检测到的风险交给你`, `${agent} reviews actions and escalates detected risks to you`],
   },
   {
     mode: 'full',
     label: ['完全访问权限', 'Full access'],
-    description: ['不再请求批准，可访问此执行环境上的任意文件和网络', 'No approval prompts; unrestricted file and network access on this environment'],
+    description: () => ['不再请求批准，可访问此执行环境上的任意文件和网络', 'No approval prompts; unrestricted file and network access on this environment'],
   },
 ];
 
@@ -29,7 +29,7 @@ function permissionModeLabel(mode: PermissionMode | 'custom') {
 }
 
 export function PermissionModeControl({
-  config, loading, disabled, onChange, onRefresh, onOpenDesktop, newSession = false,
+  config, loading, disabled, onChange, onRefresh, onOpenDesktop, newSession = false, agentLabel = 'Codex',
 }: {
   config: SessionPermissionConfig | null;
   loading: boolean;
@@ -38,6 +38,7 @@ export function PermissionModeControl({
   onRefresh?: () => Promise<void>;
   onOpenDesktop?: () => Promise<void>;
   newSession?: boolean;
+  agentLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -77,8 +78,8 @@ export function PermissionModeControl({
     if (!config || saving || disabled || !config.editable || mode === config.mode) return;
     if (mode === 'full' && !config.allowFullAccess) return;
     if (mode === 'full' && !window.confirm(t(
-      '完全访问会取消审批与沙箱限制，Codex 将能访问此执行环境上的所有文件和网络。确定继续吗？',
-      'Full access removes approval and sandbox restrictions. Codex can access every file and the network on this environment. Continue?',
+      `完全访问会取消审批与沙箱限制，${agentLabel} 将能访问此执行环境上的所有文件和网络。确定继续吗？`,
+      `Full access removes approval and sandbox restrictions. ${agentLabel} can access every file and the network on this environment. Continue?`,
     ))) return;
     setSaving(true);
     setError('');
@@ -105,8 +106,8 @@ export function PermissionModeControl({
           if (!open && !config?.editable && onRefresh) void runAction(onRefresh);
         }}
         aria-expanded={open}
-        title={config?.source === 'persisted' ? t('会话已保存的权限', 'Saved session permissions') : config && !config.editable ? t('权限由 Codex 电脑端管理', 'Permissions are managed by Codex Desktop')
-          : t('配置 Codex 的审批与文件访问权限', 'Configure Codex approvals and file access')}
+        title={config?.source === 'persisted' ? t('会话已保存的权限', 'Saved session permissions') : config && !config.editable ? t(`权限由 ${agentLabel} 电脑端管理`, `Permissions are managed by ${agentLabel} Desktop`)
+          : t(`配置 ${agentLabel} 的审批与文件访问权限`, `Configure ${agentLabel} approvals and file access`)}
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5 16 5v4.6c0 3.7-2.5 6.3-6 7.9-3.5-1.6-6-4.2-6-7.9V5l6-2.5Z" /><path d="M7.4 10.1 9.2 12l3.6-4" /></svg>
         <span>{loading ? t('读取权限…', 'Loading access…') : permissionModeLabel(config?.mode || 'ask')}{config && !config.editable && <small> · {config.source === 'persisted' ? t('只读', 'Read only') : t('电脑端管理', 'Desktop managed')}</small>}</span>
@@ -115,7 +116,7 @@ export function PermissionModeControl({
       {open && config && (
         <div className="permission-mode-popover">
           <header>
-            <strong>{config.source === 'persisted' ? t('已保存的访问权限', 'Saved access permissions') : config.editable ? t('应如何批准 Codex 操作？', 'How should Codex approve actions?') : t('权限由 Codex 电脑端管理', 'Permissions are managed by Codex Desktop')}</strong>
+            <strong>{config.source === 'persisted' ? t('已保存的访问权限', 'Saved access permissions') : config.editable ? t(`应如何批准 ${agentLabel} 操作？`, `How should ${agentLabel} approve actions?`) : t(`权限由 ${agentLabel} 电脑端管理`, `Permissions are managed by ${agentLabel} Desktop`)}</strong>
             <span>{config.editable
               ? newSession
                 ? t('从第一条消息生效；创建后记住此设备的选择', 'Applies from the first message; remembered for this device after creation')
@@ -146,7 +147,7 @@ export function PermissionModeControl({
                   onClick={() => void choose(option.mode)}
                 >
                   <span className="permission-mode-option-icon" aria-hidden="true">{option.mode === 'ask' ? '✋' : option.mode === 'auto' ? '⌁' : '!'}</span>
-                  <span><strong>{t(...option.label)}</strong><small>{t(...option.description)}</small>{unavailable && <em>{t('需在此执行节点显式开启', 'Must be enabled on this connector')}</em>}</span>
+                  <span><strong>{t(...option.label)}</strong><small>{t(...option.description(agentLabel))}</small>{unavailable && <em>{t('需在此执行节点显式开启', 'Must be enabled on this connector')}</em>}</span>
                   <i aria-hidden="true">{config.mode === option.mode ? '✓' : ''}</i>
                 </button>
               );
