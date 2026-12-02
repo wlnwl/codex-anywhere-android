@@ -84,6 +84,38 @@ test('a worker drains sequential tasks, shares only its own answer and diff, and
   }
 });
 
+test('the opted-in worker applies full access to ordinary and edit-enabled tasks, and keeps explicit approval tasks scoped', async () => {
+  const queue = [undefined, true, false].map((edits, index) => {
+    const job = assignment(String(index), process.cwd());
+    if (edits !== undefined) Object.assign(job.task, { workspaceEdits: edits, workflowId: 'workflow' });
+    return job;
+  });
+  const modes: string[] = [];
+  const runtimes: Runtime[] = [];
+  const worker: CollaborationWorker = new CollaborationWorker({
+    allowedRoots: [process.cwd()], collaborationRoots: [process.cwd()], isBusy: () => false,
+    collaborationPermissionMode: 'full',
+    createRuntime(_cwd, mode) {
+      modes.push(mode);
+      const runtime = new Runtime(emit => emit('turn.ended', { reason: 'completed' }));
+      runtimes.push(runtime);
+      return runtime;
+    },
+    send(frame) {
+      if (frame.action === 'collab.claim') assert.equal(frame.payload.collaborationPermissionMode, 'full');
+      const data = frame.action === 'collab.claim' ? { assignment: queue.shift() } : {};
+      queueMicrotask(() => {
+        worker.accept({ type: 'relay.response', requestId: frame.requestId, ok: true, data });
+        if (!queue.length && frame.action === 'collab.finish') worker.close();
+      });
+      return true;
+    },
+  });
+  await worker.run();
+  assert.deepEqual(modes, ['full', 'full', 'ask']);
+  assert.deepEqual(runtimes.map(r => r.inputs[0].permissionMode), modes);
+});
+
 test('a worker sends each operator decision to the requested native approval on the same turn', async () => {
   const commands = ['allow', 'deny'];
   const decisions: Array<[unknown, boolean, unknown]> = [];
@@ -118,6 +150,45 @@ test('a worker sends each operator decision to the requested native approval on 
   });
   await worker.run();
   assert.deepEqual(decisions, [['native-17', true, 'thread'], ['native-17', false, 'thread']]);
+});
+
+test('a full-access worker answers only its own native approval and leaves questions for a human', async () => {
+  const decisions: unknown[][] = [];
+  const actions: string[] = [];
+  const finished: BridgeFrame[] = [];
+  const worker: CollaborationWorker = new CollaborationWorker({
+    allowedRoots: [process.cwd()], collaborationRoots: [process.cwd()], isBusy: () => false,
+    collaborationPermissionMode: 'full',
+    createRuntime() {
+      const runtime = new Runtime(emit => {
+        emit('turn.started');
+        emit('approval.requested', { threadId: 'other', approvalId: 'other-approval' });
+        emit('approval.requested', { turnId: 'other', approvalId: 'old-approval' });
+        emit('approval.requested', { approvalId: 'own-approval' });
+      });
+      runtime.respondApproval = async (id: unknown, approved: boolean, thread?: unknown) => {
+        decisions.push([id, approved, thread]);
+        runtime.emit('turn-event', { event: 'turn.questions', requestId: runtime.inputs[0].requestId,
+          payload: { threadId: thread, turnId: 'turn' } });
+        return { approvalId: String(id), approved };
+      };
+      return runtime;
+    },
+    send(frame) {
+      actions.push(frame.action);
+      const data = frame.action === 'collab.claim' ? { assignment: assignment('one', process.cwd()) } : { decision: 'deny' };
+      if (frame.action === 'collab.finish') finished.push(frame.payload);
+      queueMicrotask(() => {
+        worker.accept({ type: 'relay.response', requestId: frame.requestId, ok: true, data });
+        if (finished.length) worker.close();
+      });
+      return true;
+    },
+  });
+  await worker.run();
+  assert.deepEqual(decisions, [['own-approval', true, 'thread']]);
+  assert.deepEqual(actions, ['collab.claim', 'collab.finish']);
+  assert.equal(finished[0].result, 'collaboration_human_input_required');
 });
 
 test('a worker enforces both local allowlists and rejects missing directories before launching an agent', async t => {

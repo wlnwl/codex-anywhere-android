@@ -53,6 +53,8 @@ const {
   collaborationRoots,
   networkAccess,
   allowFullAccess,
+  defaultPermissionMode,
+  collaborationPermissionMode,
   allowAnyFileDownload,
 } = loadConnectorConfig();
 let dot: DotBridge | undefined;
@@ -193,6 +195,8 @@ const handleRequest = createRequestHandler({
   mode,
   networkAccess,
   allowFullAccess,
+  defaultPermissionMode,
+  collaborationPermissionMode: collaborationAgent === 'claude-code' ? undefined : collaborationPermissionMode,
 });
 const secureChannels = new ConnectorSecureChannels({
   identity: deviceIdentity,
@@ -282,15 +286,17 @@ function connect() {
         const worker = new CollaborationWorker({
           allowedRoots, collaborationRoots,
           runtimeName: collaborationAgent,
+          collaborationPermissionMode: collaborationAgent === 'claude-code' ? undefined : collaborationPermissionMode,
           claudeBin: collaborationAgent === 'claude-code' ? claudeBin : undefined,
           isBusy: () => codex.activeTurns.size > 0,
           send: frame => safeSend(current, frame),
-          createRuntime: cwd => agent === 'antigravity'
+          createRuntime: (cwd, permissionMode) => agent === 'antigravity'
             ? new AntigravityAcpServer({
               bin: antigravityBin, appDataDir: antigravityAppDataDir, runtimeCwd: cwd,
-              allowedRoots: [cwd], sandbox: true,
+              allowedRoots: [cwd], sandbox: permissionMode !== 'full', allowFullAccess: permissionMode === 'full',
+              skipPermissions: permissionMode === 'full',
             })
-            : new CodexAppServer({ bin: codexBin, runtimeCwd: cwd, allowedRoots: [cwd] }),
+            : new CodexAppServer({ bin: codexBin, runtimeCwd: cwd, allowedRoots: [cwd], allowFullAccess: permissionMode === 'full' }),
         });
         collaboration = worker;
         // Finish releasing a disconnected worker before polling with its replacement.

@@ -2,10 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { parseHTML } from 'linkedom';
 import { PermissionModeControl } from '../web/src/permission-mode-control.js';
-import { useSessionConfiguration } from '../web/src/session-configuration.js';
+import { permissionPreferenceKey, resolveNewSessionPermission, useSessionConfiguration } from '../web/src/session-configuration.js';
 import type { BridgeRequest } from '../web/src/bridge-request-manager.js';
+
+test('new chats inherit their node permissions and show the agent-specific full access label', () => {
+  const capabilities = { networkAccess: true, fullAccess: true, defaultPermissionMode: 'full' as const };
+  assert.notEqual(permissionPreferenceKey(capabilities), permissionPreferenceKey());
+  assert.equal(permissionPreferenceKey({ ...capabilities, defaultPermissionMode: 'ask' }), 'bridge.permissionMode');
+  assert.equal(resolveNewSessionPermission(null, capabilities), 'full');
+  assert.equal(resolveNewSessionPermission('ask', capabilities), 'ask');
+  assert.equal(resolveNewSessionPermission(null, { ...capabilities, fullAccess: false }), 'ask');
+  assert.equal(resolveNewSessionPermission(null, { networkAccess: true, fullAccess: true }), 'ask');
+  for (const antigravity of [false, true]) {
+    const html = renderToStaticMarkup(createElement(PermissionModeControl, {
+      antigravity, config: { mode: 'full', editable: true, networkAccess: true, allowFullAccess: true },
+      loading: false, disabled: false, onChange: async () => {},
+    }));
+    assert.match(html, antigravity ? /Turbo/ : /完全访问权限/);
+  }
+});
 
 test('desktop access shows a working navigation/refresh flow instead of three disabled choices; headless choices stay gated', async () => {
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;

@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-AI Anywhere builds on the MIT-licensed Codex Anywhere upstream project ([Upstream project](https://github.com/gaotong132/codex-anywhere)), adding **Antigravity (`agy acp`)** backend support alongside **Codex**, a standalone **AI Anywhere Android `0.8.1`** app (`local.ai.anywhere`), and Codex account controls. The upstream Web and relay documentation below corresponds to v0.4.5.
+AI Anywhere builds on the MIT-licensed Codex Anywhere upstream project ([Upstream project](https://github.com/gaotong132/codex-anywhere)), adding **Antigravity (`agy acp`)** backend support alongside **Codex**, a standalone **AI Anywhere Android `0.8.2`** app (`local.ai.anywhere`), and Codex account controls. The upstream Web and relay documentation below corresponds to v0.4.5.
 
-[Android setup and build (`AIAnywhere-0.8.1.apk`)](mobile-android/README.md) · [Deployment guide](docs/deployment.md)
+[Android setup and build (`AIAnywhere-0.8.2.apk`)](mobile-android/README.md) · [Deployment guide](docs/deployment.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](docs/release-0.4.5.md) · [Documentation index](docs/README.md)
 
@@ -42,10 +42,12 @@ Each plan supports up to 16 steps. An idle enabled native worker can claim an un
 
 Set Git projects to their repository root. Auto mode creates a separate branch and worktree for each attempt in a committed repository and uses the configured directory for a non-Git project. Required mode stops if isolation is unavailable. Each repository pins its own baseline commit. Use the same base revision across machines. Local uncommitted changes stay in the original checkout. The task card shows its worktree, branch and base. Retries retain earlier worktrees. Small Git patches (up to 16 KiB within the message budget) accompany the handoff. The connector applies them in dependency order to a downstream native agent’s worktree before the agent starts. A base mismatch or conflicting patch stops that task for review. If a patch exceeds the handoff budget, the task stops for manual integration and the worktree stays on its worker.
 
+A worker administrator can set `defaultPermissionMode` for new chats and `collaborationPermissionMode` for collaborative tasks in that worker’s `connector.json`. Supported values are `ask`, `auto`, and `full`. Full access also requires `allowFullAccess: true` and a connector restart. New plans use each worker’s default. Select **Ask for approval** for a plan that needs manual authorization. Antigravity displays its full approval mode as Turbo.
+
 ### Add an agent channel
 
 - **Workers on another computer.** Open **Connect another agent → Local agent** below the sidebar’s device selector. Choose Claude Code, Codex or Antigravity and run the displayed PowerShell commands on the worker. Enter the project folder and the relay connector token from your administrator. The team owner can refresh requests, match the SHA-256 fingerprint shown on the worker, and approve the connector. Choose a project and enter the worker’s allowed directory to join. Already approved connectors can join directly.
-- **API agents.** As the team owner, choose **Connect another agent → Model API**. Select Claude, DeepSeek, Gemini, Qwen or an OpenAI-compatible endpoint, then enter the model ID and key. Select a project to save and join in one step. Existing channels can join additional projects. Gemini uses the Google AI Developer API and the default Qwen endpoint uses the Beijing region. Allow other trusted HTTPS origins with `BRIDGE_AGENT_API_ORIGINS`. Testing sends a billable provider request. Explicitly assigned API agents receive the selected files, project context and prerequisite results. A native integrator can apply and verify their suggested patches.
+- **API agents.** As the team owner, choose **Connect another agent → Model API**. Select Claude, DeepSeek, Gemini, Qwen, LongCat, AMD Radeon Cloud or an OpenAI-compatible endpoint, then enter the model ID and key. Select a project to save and join in one step. Existing channels can join additional projects. Gemini uses the Google AI Developer API and the default Qwen endpoint uses the Beijing region. Allow other trusted HTTPS origins with `BRIDGE_AGENT_API_ORIGINS`. Testing sends a billable provider request. Explicitly assigned API agents receive the selected files, project context and prerequisite results. A native integrator can apply and verify their suggested patches.
 - **Local Claude Code.** Install and sign into a Claude Code CLI supporting `--restricted` (v2.1.248 or later) on the worker. Windows can install a dedicated connector with `scripts/install-connector.ps1 -Agent claude-code`. Alternatively, set `"collaborationAgent": "claude-code"` in an existing connector's configuration, optionally specify `claudeBin`, allow the project directory and restart the connector. Read-only tasks can inspect local files. Allowing workspace edits enables file changes.
 - **Multiple devices.** Each native connector reports its runtime to the board. A project can enable workers on several computers, separate connectors on one host, and explicitly assigned API channels. The relay owner manages API credentials; local CLI authentication stays on the worker.
 
@@ -76,7 +78,7 @@ Open **More actions → Appearance** on Android, or use the sun and moon switch 
 
 Account management requires the connector from this repository and a Codex version that supports the account and device-code APIs.
 
-AI Anywhere `0.8.1` uses the independent Android package ID `local.ai.anywhere` (`AI Anywhere` / `AIAnywhere-0.8.1.apk`), so it installs alongside older `Codex Anywhere` (`local.codex.anywhere`) builds without overwriting them and signs in to your team independently.
+AI Anywhere `0.8.2` uses the independent Android package ID `local.ai.anywhere` (`AI Anywhere` / `AIAnywhere-0.8.2.apk`), so it installs alongside older `Codex Anywhere` (`local.codex.anywhere`) builds without overwriting them and signs in to your team independently.
 
 ## What it does
 

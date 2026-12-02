@@ -58,6 +58,7 @@ test('operator controls allowed HTTPS origins and changing the credential target
 test('each provider uses its official authenticated endpoint and sends only selected project data', async () => {
   const endpoint = {
     anthropic: 'https://api.anthropic.com/v1/messages', deepseek: 'https://api.deepseek.com/chat/completions',
+    amd: 'https://developer.amd.com.cn/radeon/api/v1/responses', longcat: 'https://api.longcat.chat/openai/v1/chat/completions',
     gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
     qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
     'openai-compatible': 'https://api.openai.com/v1/chat/completions',
@@ -74,12 +75,19 @@ test('each provider uses its official authenticated endpoint and sends only sele
       assert.equal(init?.method, 'POST');
       const body = JSON.parse(String(init?.body));
       assert.equal(body.model, input.model);
-      assert.equal(body.messages.at(-1).role, 'user');
+      const prompt = provider === 'amd' ? body.input : body.messages.at(-1).content;
+      if (provider !== 'amd') assert.equal(body.messages.at(-1).role, 'user');
       if (calls === 2) {
-        assert.match(body.messages.at(-1).content, /widget\.ts/);
-        assert.match(body.messages.at(-1).content, /Style handoff/);
-        assert.doesNotMatch(body.messages.at(-1).content, /private-claim|host\/private|private-test-value/);
-      } else assert.equal(body.messages.at(-1).content, 'Reply with OK.');
+        assert.match(prompt, /widget\.ts/);
+        assert.match(prompt, /Style handoff/);
+        assert.doesNotMatch(prompt, /private-claim|host\/private|private-test-value/);
+      } else {
+        assert.equal(prompt, 'Reply with OK.');
+        if (provider === 'amd') assert.deepEqual(body, { model: input.model, input: prompt, max_output_tokens: 128, stream: false });
+      }
+      if (provider === 'amd') return Response.json({ status: 'completed', output: [
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Proposal' }] },
+      ] });
       return Response.json(provider === 'anthropic'
         ? { content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: 'Proposal' }], stop_reason: 'end_turn' }
         : { choices: [{ message: { content: 'Proposal', reasoning_content: 'hidden' }, finish_reason: 'stop' }] });

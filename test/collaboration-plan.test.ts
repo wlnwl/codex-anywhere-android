@@ -4,6 +4,21 @@ import test from 'node:test';
 import { CollaborationBoard } from '../src/server/collaboration-board.js';
 import { parseCollaborationPlan } from '../src/shared/collaboration-plan.js';
 
+test('plans can inherit each worker’s permissions while explicit ask and older clients retain their choices', () => {
+  const board = new CollaborationBoard(null, () => []);
+  const identity = () => 'test-key';
+  const { id: projectId } = board.edit('collab.createProject', {name: 'Permissions'}, identity).project;
+  const choices = ['node', true, false, undefined] as const;
+  for (const [index, choice] of choices.entries()) {
+    const workflowId = '00000000-0000-0000-0000-00000000000' + index;
+    const {project} = board.edit('collab.addPlan', {projectId, workflowId, title: 'Permissions', planText: 'Build\nVerify',
+      ...(choice === undefined ? {} : { workspaceEdits: choice })}, identity);
+    const planned = project.tasks.filter(task => task.workflowId === workflowId);
+    assert.equal(planned.length, 3);
+    assert.ok(planned.every(task => task.workspaceEdits === (choice === 'node' ? undefined : choice === true)));
+  }
+});
+
 test('native worktrees receive verified incremental patches once in dependency order', () => {
   const board = new CollaborationBoard(null, () => []);
   const key = (id: string) => 'key-' + id;

@@ -4,7 +4,7 @@ import type { CollabProject } from '../../src/shared/collaboration';
 import { t } from './i18n';
 
 export type Channel = {
-  id: string; name: string; provider: AgentProvider; model: string; baseUrl: string; enabled: boolean;
+  id: string; name: string; provider: AgentProvider; model: string; models?: string[]; baseUrl: string; enabled: boolean;
 };
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 type ChannelProject = Pick<CollabProject, 'id' | 'name' | 'members'>;
@@ -23,6 +23,7 @@ export function AgentChannelsPanel({ channels, project, request, online, refresh
   const current = channels.find(c => c.id === editing);
   const secure = window.location.protocol === 'https:' || window.isSecureContext;
   const disabled = !online || busy || !secure;
+  const routeLabels = channels.map(c => c.id.replace(/^api:/, '').slice(0, 8));
 
   function edit(channel?: Channel) {
     setEditing(channel?.id || 'new');
@@ -70,10 +71,14 @@ export function AgentChannelsPanel({ channels, project, request, online, refresh
 
   return <details className="collab-section" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t('Agent 通道', 'Agent channels')} · {channels.length}</summary>
-    {channels.length > 0 && <ul className="collab-members">{channels.map(c => {
+    {channels.length > 0 && <ul className="collab-members">{channels.map((c, index) => {
       const joined = project?.members.some(member => member.deviceId === c.id && member.enabled);
+      const shortId = routeLabels[index];
+      const route = routeLabels.indexOf(shortId) === routeLabels.lastIndexOf(shortId) ? shortId : c.id;
+      const modelCount = c.models?.length ?? 1;
       return <li key={c.id}>
-        <div><strong>{c.name}</strong><span className="collab-meta">{agentProviders[c.provider].label} · {c.model} · {c.enabled ? t('已启用', 'Enabled') : t('已暂停', 'Paused')}</span>
+        <div><strong>{c.name}</strong><span className="collab-meta" title={c.id}>{t('通道 ID', 'Channel ID')} {route}</span>
+          <span className="collab-meta">{agentProviders[c.provider].label} · {c.model} · {t(`${modelCount} 个模型`, `${modelCount} ${modelCount === 1 ? 'model' : 'models'}`)} · {c.enabled ? t('已启用', 'Enabled') : t('已暂停', 'Paused')}</span>
           {project && joined && <span className="collab-meta">{t(`已加入“${project.name}”`, `Joined ${project.name}`)}</span>}</div>
         <div className="collab-channel-actions">
           {project && !joined && <button type="button" disabled={disabled || !c.enabled} onClick={() => void perform(() => join(c, project))}>
@@ -96,7 +101,9 @@ export function AgentChannelsPanel({ channels, project, request, online, refresh
       <label>{t('通道名称', 'Channel name')}<input disabled={disabled} required name="name" maxLength={80} defaultValue={current?.name} /></label>
       <label>{t('服务商', 'Provider')}<select name="provider" value={provider} disabled={disabled} onChange={event => setProvider(event.target.value as AgentProvider)}>
         {Object.entries(agentProviders).map(([id, preset]) => <option key={id} value={id}>{preset.label}</option>)}</select></label>
-      <label>{t('模型 ID', 'Model ID')}<input required disabled={disabled} name="model" defaultValue={current?.model} autoComplete="off" /></label>
+      {current?.models ? <label>{t('默认模型', 'Default model')}<select required disabled={disabled} name="model" defaultValue={current.model}>
+        {current.models.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
+        : <label>{t('模型 ID', 'Model ID')}<input required disabled={disabled} name="model" defaultValue={current?.model} autoComplete="off" /></label>}
       <label>{t('API 基础地址（留空使用官方地址）', 'API base URL (optional for official providers)')}<input key={provider} type="url" disabled={disabled} name="baseUrl"
         defaultValue={current?.provider === provider ? current.baseUrl : ''} placeholder={agentProviders[provider].baseUrl} /></label>
       <label>{current?.provider === provider ? t('更换 API Key（留空保留）', 'Replace API key (leave blank to keep)') : 'API Key'}

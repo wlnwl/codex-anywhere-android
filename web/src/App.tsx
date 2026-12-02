@@ -95,7 +95,8 @@ import {
 import { ModelConfigControl } from './model-config-control';
 import { StartupScreen } from './startup-screen';
 import {
-  SESSION_PERMISSION_MODE_KEY,
+  permissionPreferenceKey,
+  resolveNewSessionPermission,
   useSessionConfiguration,
 } from './session-configuration';
 import {
@@ -137,10 +138,6 @@ import { PresenceIndicator } from './presence-indicator';
 import { PermissionModeControl } from './permission-mode-control';
 import { BrowserSessionStatus } from './browser-session-status';
 import { useSidePanelSession } from './sidepanel-session';
-import {
-  normalizePermissionMode,
-  type PermissionMode,
-} from '../../src/shared/permission-mode';
 import {
   normalizeTurnProgress,
   type TurnFileProgress,
@@ -337,7 +334,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const [deleteTarget, setDeleteTarget] = useState<{ session: Session; environmentId: string } | null>(null);
   const deletedSessionsRef = useRef(new Map<string, Set<string>>());
   const [newSessionPrompt, setNewSessionPrompt] = useState('');
-  const [newSessionPermissionMode, setNewSessionPermissionMode] = useState<PermissionMode>('ask');
+  const [newSessionPermissionOverride, setNewSessionPermissionOverride] = useState<string | null>(null);
   const { attachment: newSessionAttachment, setAttachment: setNewSessionAttachment, choose: prepareNewSessionAttachment } = useAttachmentDraft();
   const closeNewSessionDialog = useCallback(() => {
     setNewSessionDialogOpen(false);
@@ -626,6 +623,9 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   } = useSessionConfiguration({ environmentId, online, threadId, request, desktopState,
     recoveryKey: `${connectionEpoch}:${resumeEpoch}:${isManagedSession ? 'appServer' : ''}` });
   const agentLabel = connectorStatus?.agentLabel || (connectorStatus?.agent === 'antigravity' ? 'Antigravity' : 'Codex');
+  const preferenceKey = permissionPreferenceKey(connectorStatus?.capabilities);
+  const savedNewSessionMode = newSessionDialogOpen && connectorStatus ? loadEnvironmentValue(preferenceKey, environmentId) : null;
+  const newSessionPermissionMode = resolveNewSessionPermission(newSessionPermissionOverride ?? savedNewSessionMode, connectorStatus?.capabilities);
   const accountControlAvailable = connectorStatus?.capabilities.accountControl !== false;
   const steerSupported = connectorStatus?.capabilities.turnSteer !== false;
   const legacyAppServerAvailable = Boolean(threadId && !isManagedSession && connectorStatus?.capabilities.legacySessionAppServer);
@@ -1697,8 +1697,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   }, []);
 
   const beginNewSession = useCallback(() => {
-    const savedMode = normalizePermissionMode(loadEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentIdRef.current));
-    setNewSessionPermissionMode(savedMode === 'full' && !connectorStatus?.capabilities.fullAccess ? 'ask' : savedMode);
+    setNewSessionPermissionOverride(null);
     if (!newSessionCwd.trim() && connectorStatus?.allowedRoots?.[0]) {
       setNewSessionCwd(connectorStatus.allowedRoots[0]);
     }
@@ -1709,7 +1708,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     setSessionSearch('');
     setDrawerOpen(false);
     setNewSessionDialogOpen(true);
-  }, [connectorStatus?.allowedRoots, connectorStatus?.capabilities.fullAccess, newSessionCwd]);
+  }, [connectorStatus?.allowedRoots, newSessionCwd]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const openCollaboration = useCallback(() => { setDrawerOpen(false); setCollaborationView('board'); }, []);
   const openAgentConnections = useCallback(() => { setDrawerOpen(false); setCollaborationView('local'); }, []);
@@ -1891,7 +1890,9 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       transferPreview: newSessionAttachment.transferPreview,
       previewUrl: newSessionAttachment.kind === 'image' ? URL.createObjectURL(newSessionAttachment.file) : '',
     } : null;
-    storeEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentIdRef.current, newSessionPermissionMode);
+    if (newSessionPermissionOverride !== null) {
+      storeEnvironmentValue(preferenceKey, environmentIdRef.current, newSessionPermissionMode);
+    }
     selectSession(null);
     setCreatingNewSession(true);
     setPrompt(text);
@@ -1900,7 +1901,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     setNewSessionError('');
     closeNewSessionDialog();
     newSessionAutoSendRef.current = true;
-  }, [closeNewSessionDialog, newSessionCwd, newSessionAttachment, newSessionPrompt, newSessionPermissionMode, online, uploading, connectorStatus?.capabilities.fullAccess, selectSession, setNewSessionAttachment, setPendingAttachment]);
+  }, [closeNewSessionDialog, newSessionCwd, newSessionAttachment, newSessionPrompt, newSessionPermissionMode, newSessionPermissionOverride, preferenceKey, online, uploading, connectorStatus?.capabilities.fullAccess, selectSession, setNewSessionAttachment, setPendingAttachment]);
 
   const sendTurn = useCallback(async (questionReplies?: QuestionReply[]) => {
     if (missingHistory) return;
@@ -1930,9 +1931,10 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       || (steering && Boolean(attachment))
     ) return;
     const isExistingSession = Boolean(targetThreadId);
+    const preference = !isExistingSession && connectorStatus ? loadEnvironmentValue(preferenceKey, environmentIdRef.current) : null;
     const selectedPermissionMode = isExistingSession
       ? permissionConfig?.mode
-      : normalizePermissionMode(loadEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentIdRef.current));
+      : preference === null ? undefined : resolveNewSessionPermission(preference, connectorStatus?.capabilities);
     const projectCwd = newSessionCwd.trim();
     if (!isExistingSession && !projectCwd) {
       addTimeline('error', t('请先填写新会话的项目目录。', 'Enter a project directory for the new session.'));
@@ -2177,7 +2179,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   }, [
     activeSession, addTimeline, connectorStatus, desktopTextFallbackAvailable, executionState, legacyAppServerAvailable, legacyAppServerBusy,
     newSessionCwd, ownedTurnThreadId,
-    missingHistory, pendingAttachment, permissionConfig, prompt, threadId,
+    missingHistory, pendingAttachment, permissionConfig, preferenceKey, prompt, threadId,
     loadHistory, refreshSessions, rememberAttachment, rememberImage, reportTimelineError, request, resetExecution, running,
     updateExecution, updateSessionAttention, uploading,
   ]);
@@ -2578,14 +2580,15 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
                 <PermissionModeControl
                   newSession
                   agentLabel={agentLabel}
+                  antigravity={connectorStatus?.agent === 'antigravity'}
                   config={{
                     mode: newSessionPermissionMode, editable: true,
                     networkAccess: connectorStatus?.capabilities.networkAccess === true,
                     allowFullAccess: connectorStatus?.capabilities.fullAccess === true,
                   }}
-                  loading={false}
-                  disabled={!online}
-                  onChange={async (mode) => { setNewSessionPermissionMode(mode); setNewSessionError(''); }}
+                  loading={online && !connectorStatus}
+                  disabled={!online || !connectorStatus}
+                  onChange={async (mode) => { setNewSessionPermissionOverride(mode); setNewSessionError(''); }}
                 />
               </div>
               {newSessionAttachment && (
@@ -2719,6 +2722,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
                 disabled={!online || executionActive}
                 agentLabel={agentLabel}
                 onChange={savePermissionMode}
+                antigravity={connectorStatus?.agent === 'antigravity'}
                 onRefresh={refreshPermissionConfig}
                 onOpenDesktop={openPermissionSettingsOnDesktop}
               />

@@ -15,6 +15,19 @@ type Props = {
   agents?: readonly AgentMentionTarget[];
 };
 
+export function CollaborationPermissions({ disabled }: { disabled: boolean }) {
+  return <label>{t('执行权限', 'Execution permissions')}<select name="workspaceEdits" defaultValue="node" disabled={disabled}>
+    <option value="node">{t('使用节点默认权限', 'Use worker defaults')}</option>
+    <option value="edit">{t('允许自动编辑', 'Allow automatic edits')}</option>
+    <option value="ask">{t('请求批准', 'Ask for approval')}</option>
+  </select></label>;
+}
+
+export function selectedWorkspaceEdits(data: FormData) {
+  const preference = data.get('workspaceEdits');
+  return preference === 'node' ? 'node' : preference === 'edit';
+}
+
 function previewPlan(text: string, agents: readonly AgentMentionTarget[]) {
   if (!text.trim()) return { steps: [], error: '' };
   try { return { steps: parseCollaborationPlan(text, agents), error: '' }; }
@@ -58,7 +71,7 @@ export function CollaborationPlanForm({ project, name, busy, commit, request, re
     const payload = {
       projectId: project.id, title: String(data.get('title') || '').trim(), instructions: String(data.get('instructions') || '').trim(),
       planText: planText.trim(), stepTargets, expectedOutput: String(data.get('expectedOutput') || '').trim(),
-      fileIds, worktreeMode: String(data.get('worktreeMode')), workspaceEdits: data.has('workspaceEdits'),
+      fileIds, worktreeMode: String(data.get('worktreeMode')), workspaceEdits: selectedWorkspaceEdits(data),
       integrate: withIntegration, targetDeviceId: withIntegration ? String(data.get('integrator') || '') : null,
     };
     const signature = JSON.stringify(payload);
@@ -100,8 +113,7 @@ export function CollaborationPlanForm({ project, name, busy, commit, request, re
       <option value="required">{t('必须使用 worktree', 'Require a worktree')}</option>
       <option value="off">{t('使用项目原工作目录', 'Use the original project directory')}</option>
     </select></label>
-    <label className="collab-check"><input type="checkbox" name="workspaceEdits" disabled={busy} />
-      {t('允许本地 Agent 在项目沙盒内自动编辑', 'Allow native agents to edit in the project sandbox')}</label>
+    <CollaborationPermissions disabled={busy} />
     {steps.length > 1 && <label className="collab-check"><input type="checkbox" checked={integrate} disabled={busy}
       onChange={event => setIntegrate(event.target.checked)} />{t('全部步骤完成后集成并验证结果', 'Integrate and verify after all steps finish')}</label>}
     {withIntegration && <label>{t('集成 Agent', 'Integration agent')}<select name="integrator" disabled={busy}>

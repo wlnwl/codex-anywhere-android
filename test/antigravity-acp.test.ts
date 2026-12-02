@@ -34,6 +34,7 @@ function createMockAcpHarness(options: {
   const rpcCalls: RpcCall[] = [];
   const execCalls: Array<{ file: string; args: string[] }> = [];
   const deletedIds: string[] = [];
+  const launches: string[][] = [];
   let spawnCount = 0;
 
   const configOptions = [
@@ -75,7 +76,8 @@ function createMockAcpHarness(options: {
     ],
   };
 
-  const spawnFn = ((_command: string, _args: string[]) => {
+  const spawnFn = ((_command: string, args: string[]) => {
+    launches.push(args);
     spawnCount += 1;
     const child = new EventEmitter() as any;
     child.stdin = new PassThrough();
@@ -213,8 +215,43 @@ function createMockAcpHarness(options: {
     return {} as any;
   }) as any;
 
-  return { rpcCalls, execCalls, deletedIds, spawnFn, execFileFn, getSpawnCount: () => spawnCount };
+  return { rpcCalls, execCalls, deletedIds, launches, spawnFn, execFileFn, getSpawnCount: () => spawnCount };
 }
+
+test('the dedicated ACP runtime skips permission prompts only with local full access', async () => {
+  for (const [allowFullAccess, skipPermissions, expected] of [[false, true, false], [true, false, false], [true, true, true]]) {
+    const harness = createMockAcpHarness();
+    const runtime = new AntigravityAcpServer({ ...harness, allowFullAccess, skipPermissions });
+    try {
+      await runtime.ensureStarted();
+      assert.equal(harness.launches[0].includes('--dangerously-skip-permissions'), expected);
+    } finally { await runtime.close(); }
+  }
+});
+
+test('an ACP full-access chat selects one-time approval without a phone prompt or a process-wide override', { timeout: 4000 }, async () => {
+  let selected: string | undefined;
+  const harness = createMockAcpHarness({ onPrompt: async ({ params, sendServerRequest }) => {
+    const response = await sendServerRequest('permission1', 'session/request_permission', {
+      sessionId: params.sessionId, toolCall: { kind: 'execute' }, options: [
+        { kind: 'allow_always', optionId: 'persist' }, { kind: 'allow_once', optionId: 'once' }, { kind: 'reject_once', optionId: 'deny' },
+      ],
+    });
+    selected = response.result.outcome.optionId;
+    return { stopReason: 'end_turn' };
+  } });
+  const runtime = new AntigravityAcpServer({ ...harness, allowFullAccess: true });
+  try {
+    const done = new Promise<void>((resolve, reject) => runtime.on('turn-event', ({ event }) => {
+      if (event === 'approval.requested') reject(new Error('unexpected approval prompt'));
+      if (event === 'turn.ended') resolve();
+    }));
+    await runtime.startTurn({ cwd: process.cwd(), text: 'Run a command', permissionMode: 'full' });
+    await done;
+    assert.equal(selected, 'once');
+    assert.equal(harness.launches[0].includes('--dangerously-skip-permissions'), false);
+  } finally { await runtime.close(); }
+});
 
 test('loadConnectorConfig supports BRIDGE_AGENT=antigravity with isolated defaults and rejects unknown agents', () => {
   const agyConfig = loadConnectorConfig(

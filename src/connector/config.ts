@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { normalizeAuthDeviceId } from '../shared/auth.js';
 import { normalizeBridgeUrl } from '../shared/protocol.js';
+import { PERMISSION_MODES, type PermissionMode } from '../shared/permission-mode.js';
 
 export type ConnectorAgent = 'codex' | 'antigravity';
 
@@ -22,6 +23,8 @@ export type ConnectorConfig = {
   collaborationRoots: string[];
   networkAccess: boolean;
   allowFullAccess: boolean;
+  defaultPermissionMode: PermissionMode;
+  collaborationPermissionMode?: PermissionMode;
   allowAnyFileDownload: boolean;
 };
 
@@ -65,6 +68,14 @@ export function loadConnectorConfig(
       ? join(homedir(), '.aianywhere', 'antigravity')
       : join(homedir(), '.aianywhere');
 
+  const allowFullAccess = environment.CODEX_ALLOW_FULL_ACCESS === '1';
+  function configuredPermission(name: string): PermissionMode | undefined {
+    const value = environment[name]?.trim() as PermissionMode | undefined;
+    if (!value) return undefined;
+    if (!PERMISSION_MODES.includes(value)) throw new Error(name + ' must be ask, auto or full');
+    return value === 'full' && !allowFullAccess ? undefined : value;
+  }
+
   return {
     token,
     url: normalizeBridgeUrl(environment.BRIDGE_URL || 'ws://127.0.0.1:3300/ws'),
@@ -83,7 +94,9 @@ export function loadConnectorConfig(
     collaborationRoots: String(environment.BRIDGE_COLLAB_ROOTS || '')
       .split(delimiter).map(value => value.trim()).filter(Boolean),
     networkAccess: environment.CODEX_NETWORK_ACCESS === '1',
-    allowFullAccess: environment.CODEX_ALLOW_FULL_ACCESS === '1',
+    allowFullAccess,
+    defaultPermissionMode: configuredPermission('BRIDGE_DEFAULT_PERMISSION_MODE') ?? 'ask',
+    collaborationPermissionMode: configuredPermission('BRIDGE_COLLAB_PERMISSION_MODE'),
     allowAnyFileDownload: environment.CODEX_ALLOW_ANY_FILE_DOWNLOAD === '1',
   };
 }

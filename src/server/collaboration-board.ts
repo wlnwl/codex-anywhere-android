@@ -227,7 +227,7 @@ export class CollaborationBoard {
         if (payload.integrate !== undefined && typeof payload.integrate !== 'boolean') throw new Error('collab_invalid_workflow');
         const integrate = steps.length > 1 && payload.integrate !== false;
         const expectedOutput = textField(payload.expectedOutput, 2048, true);
-        const workspaceEdits = payload.workspaceEdits === true;
+        const workspaceEdits = payload.workspaceEdits === 'node' ? undefined : payload.workspaceEdits === true;
         if (integrate && workspaceEdits && targetDeviceId?.startsWith('api:')) throw new Error('collab_native_integrator_required');
         const taskIds = steps.map(() => randomUUID());
         for (const step of steps) {
@@ -238,7 +238,7 @@ export class CollaborationBoard {
           if (dependsOnTaskId && !prerequisites.length) prerequisites.push(dependsOnTaskId);
           project.tasks.push({ ...task, id: taskIds[step.number - 1], workflowId, targetDeviceId: target,
             title: task.title + ' · ' + step.number, scope: step.scope, expectedOutput,
-            workspaceEdits: workspaceEdits && !target?.startsWith('api:'), worktreeMode: target?.startsWith('api:') ? 'off' : mode,
+            workspaceEdits: target?.startsWith('api:') ? false : workspaceEdits, worktreeMode: target?.startsWith('api:') ? 'off' : mode,
             prerequisiteIds: prerequisites });
         }
         if (integrate) project.tasks.push({ ...task, workflowId, workspaceEdits, worktreeMode: targetDeviceId?.startsWith('api:') ? 'off' : mode,
@@ -248,7 +248,7 @@ export class CollaborationBoard {
         const parts = payload.parts;
         if (!Array.isArray(parts) || parts.length < 2 || parts.length > 8 || !targetDeviceId) throw new Error('collab_invalid_workflow');
         const expectedOutput = textField(payload.expectedOutput, 2048);
-        task.workspaceEdits = payload.workspaceEdits === true;
+        task.workspaceEdits = payload.workspaceEdits === 'node' ? undefined : payload.workspaceEdits === true;
         if (task.workspaceEdits && targetDeviceId.startsWith('api:')) throw new Error('collab_native_integrator_required');
         const seen = new Set<string>();
         const contributors = parts.map((part): CollabTask => {

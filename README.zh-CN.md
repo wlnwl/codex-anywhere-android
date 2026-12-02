@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.8.1`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
+AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.8.2`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
 
-[安卓版配置、新功能与构建说明（`AIAnywhere-0.8.1.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
+[安卓版配置、新功能与构建说明（`AIAnywhere-0.8.2.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](docs/release-0.4.5.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
 
@@ -43,10 +43,12 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。登录后可以在网�
 
 Git 项目请配置到仓库根目录。「自动」在有提交的 Git 仓库中为每次认领创建独立分支和 worktree，普通目录仍可运行；「必须使用」会在无法隔离时停下。节点从该仓库固定的基线提交开始，原工作区中未提交的文件继续留在原处。不同机器应先检出同一提交。任务卡显示设备、工作目录、分支和基线。失败后重试会另建工作树。16 KiB 以内且符合消息长度限制的 Git 补丁会随结果交接。后续原生 Agent 开始工作前，连接器会按依赖顺序将这些补丁应用到它的 worktree。基线不一致或补丁冲突时，任务会停下供检查。补丁超出交接上限时，任务会停下，改动保留在执行设备上，供手动集成。
 
+节点管理员可以在各设备的 `connector.json` 设置 `defaultPermissionMode`（新直聊）和 `collaborationPermissionMode`（工作台）。可选值为 `ask`、`auto` 和 `full`。使用 `full` 还需在该节点设置 `allowFullAccess: true` 并重启连接器。工作台新计划默认使用各自的节点权限；如需人工确认，可为该计划选「请求批准」。Antigravity 的完全批准模式在界面显示为 Turbo。
+
 ### 添加 Claude、DeepSeek 或自定义 Agent
 
 - **其他电脑的本地 Agent**。打开网页侧栏节点下方的「连接其他 Agent → 本地 Agent」。在执行电脑选用 Claude Code、Codex 或 Antigravity，按页面给出的 PowerShell 命令启动连接器，输入项目目录和管理员提供的连接器令牌。管理员刷新申请，核对执行电脑上的 SHA-256 指纹后批准。选择共享项目和该设备，填写同一绝对路径即可加入。已批准的设备可以直接加入项目。
-- **API 通道**。管理员打开「连接其他 Agent → 模型 API」，选择 Claude、DeepSeek、Gemini、通义千问或 OpenAI 兼容接口，填写模型 ID 和 API Key。选择共享项目后，点击「保存并加入」即可指派任务。已保存的通道可以加入多个项目。Gemini 使用 Google AI Developer API，千问预设使用百炼北京区域，其他区域的网关需在中继的 `BRIDGE_AGENT_API_ORIGINS` 配置允许的 HTTPS 来源。「测试模型」会向供应商发送一次可计费请求。API Agent 接收项目上下文、所选文件和依赖结果，可以提供分析和建议补丁，需要写入仓库时请指派本地节点。
+- **API 通道**。管理员打开「连接其他 Agent → 模型 API」，选择 Claude、DeepSeek、Gemini、通义千问、LongCat、AMD Radeon Cloud 或 OpenAI 兼容接口，填写模型 ID 和 API Key。选择共享项目后，点击「保存并加入」即可指派任务。已保存的通道可以加入多个项目。Gemini 使用 Google AI Developer API，千问预设使用百炼北京区域，其他区域的网关需在中继的 `BRIDGE_AGENT_API_ORIGINS` 配置允许的 HTTPS 来源。「测试模型」会向供应商发送一次可计费请求。API Agent 接收项目上下文、所选文件和依赖结果，可以提供分析和建议补丁，需要写入仓库时请指派本地节点。
 - **本地 Claude Code**。在执行设备安装并登录支持 `--restricted` 的 Claude Code（v2.1.248 或更高版本）。Windows 可以用 `scripts/install-connector.ps1 -Agent claude-code` 建立独立连接器，也可在已有连接器的 `connector.json` 设置 `"collaborationAgent": "claude-code"`，按需指定 `claudeBin`。填写允许的项目目录、重启连接器，并在工作台启用该节点。任务可使用工作目录内的读取工具，允许自动编辑后可写文件。
 - **多设备**。每个原生连接器报告实际运行时。项目可以同时启用不同电脑、同一电脑上的独立连接器和多个 API 通道。管理员在中继管理 API 密钥，本地 CLI 的登录由执行设备管理。
 
@@ -77,7 +79,7 @@ Git 项目请配置到仓库根目录。「自动」在有提交的 Git 仓库�
 
 账号管理需要使用本仓库的连接器，以及支持账号和设备码接口的 Codex 版本。
 
-`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.8.1.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次打开后即可使用团队账号登录。
+`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.8.2.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次打开后即可使用团队账号登录。
 
 ## 功能与亮点
 

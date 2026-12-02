@@ -22,14 +22,15 @@ const OPTIONS: Array<{ mode: PermissionMode; label: [string, string]; descriptio
   },
 ];
 
-function permissionModeLabel(mode: PermissionMode | 'custom') {
+function permissionModeLabel(mode: PermissionMode | 'custom', antigravity: boolean) {
   if (mode === 'custom') return t('自定义权限', 'Custom permissions');
+  if (mode === 'full' && antigravity) return 'Turbo';
   const option = OPTIONS.find((candidate) => candidate.mode === mode) || OPTIONS[0];
   return t(...option.label);
 }
 
 export function PermissionModeControl({
-  config, loading, disabled, onChange, onRefresh, onOpenDesktop, newSession = false, agentLabel = 'Codex',
+  config, loading, disabled, onChange, onRefresh, onOpenDesktop, newSession = false, agentLabel = 'Codex', antigravity = false,
 }: {
   config: SessionPermissionConfig | null;
   loading: boolean;
@@ -39,6 +40,7 @@ export function PermissionModeControl({
   onOpenDesktop?: () => Promise<void>;
   newSession?: boolean;
   agentLabel?: string;
+  antigravity?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -110,7 +112,7 @@ export function PermissionModeControl({
           : t(`配置 ${agentLabel} 的审批与文件访问权限`, `Configure ${agentLabel} approvals and file access`)}
       >
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5 16 5v4.6c0 3.7-2.5 6.3-6 7.9-3.5-1.6-6-4.2-6-7.9V5l6-2.5Z" /><path d="M7.4 10.1 9.2 12l3.6-4" /></svg>
-        <span>{loading ? t('读取权限…', 'Loading access…') : permissionModeLabel(config?.mode || 'ask')}{config && !config.editable && <small> · {config.source === 'persisted' ? t('只读', 'Read only') : t('电脑端管理', 'Desktop managed')}</small>}</span>
+        <span>{loading ? t('读取权限…', 'Loading access…') : permissionModeLabel(config?.mode || 'ask', antigravity)}{config && !config.editable && <small> · {config.source === 'persisted' ? t('只读', 'Read only') : t('电脑端管理', 'Desktop managed')}</small>}</span>
         <i aria-hidden="true" />
       </button>
       {open && config && (
@@ -128,7 +130,7 @@ export function PermissionModeControl({
           </header>
           {!config.editable ? (
             <div className="permission-mode-desktop">
-              <p>{t('当前权限：', 'Current access: ')}<strong>{permissionModeLabel(config.mode)}</strong></p>
+              <p>{t('当前权限：', 'Current access: ')}<strong>{permissionModeLabel(config.mode, antigravity)}</strong></p>
               <div>
                 {config.canOpenOnDesktop && onOpenDesktop && <button type="button" disabled={saving || loading} onClick={() => void runAction(onOpenDesktop, true)}>{t('在电脑端打开此会话', 'Open this task on the computer')}</button>}
                 {onRefresh && <button type="button" disabled={saving || loading} onClick={() => void runAction(onRefresh)}>{loading ? t('读取权限…', 'Loading access…') : t('刷新权限', 'Refresh permissions')}</button>}
@@ -147,7 +149,7 @@ export function PermissionModeControl({
                   onClick={() => void choose(option.mode)}
                 >
                   <span className="permission-mode-option-icon" aria-hidden="true">{option.mode === 'ask' ? '✋' : option.mode === 'auto' ? '⌁' : '!'}</span>
-                  <span><strong>{t(...option.label)}</strong><small>{t(...option.description(agentLabel))}</small>{unavailable && <em>{t('需在此执行节点显式开启', 'Must be enabled on this connector')}</em>}</span>
+                  <span><strong>{permissionModeLabel(option.mode, antigravity)}</strong><small>{t(...option.description(agentLabel))}</small>{unavailable && <em>{t('需在此执行节点显式开启', 'Must be enabled on this connector')}</em>}</span>
                   <i aria-hidden="true">{config.mode === option.mode ? '✓' : ''}</i>
                 </button>
               );

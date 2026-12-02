@@ -45,7 +45,7 @@ export type ConnectorStatus = {
   platform: string;
   codexOnline: boolean;
   activeTurn: boolean;
-  capabilities: { networkAccess: boolean; fullAccess: boolean; fileUpload?: boolean; sessionArchive?: boolean; sessionDelete?: boolean;
+  capabilities: { networkAccess: boolean; fullAccess: boolean; defaultPermissionMode?: PermissionMode; fileUpload?: boolean; sessionArchive?: boolean; sessionDelete?: boolean;
     sessionArchivePendingApproval?: boolean; sessionRestore?: boolean; desktopNativeImages?: boolean; desktopNativeState?: boolean;
     legacySessionAppServer?: boolean; dot?: boolean; antigravity?: boolean; accountControl?: boolean; turnSteer?: boolean;
     nativeImages?: boolean };

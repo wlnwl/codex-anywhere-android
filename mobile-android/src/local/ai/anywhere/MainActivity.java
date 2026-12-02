@@ -41,6 +41,7 @@ public class MainActivity extends Activity {
  private String displayedDeviceState = "";
  String agentId = "codex", agentLabel = "Codex", agentTierName = "";
  boolean accountControlAvailable = true, connectorAllowFullAccess = false;
+ String connectorDefaultPermission = "ask";
  final List<String> allowedRoots = new ArrayList<>();
  JSONObject activeApproval;
  DialogUi.Sheet approvalDialog;
@@ -1189,7 +1190,7 @@ public class MainActivity extends Activity {
    return row;
  }
 
- String permissionName(String mode){return "full".equals(mode)?"完全访问":"auto".equals(mode)?"自动审核":"ask".equals(mode)?"需要审批":"自定义权限";}
+ String permissionName(String mode){return "full".equals(mode)?("antigravity".equals(agentId)?"Turbo":"完全访问"):"auto".equals(mode)?"自动审核":"ask".equals(mode)?"需要审批":"自定义权限";}
  void readPermissions(){if(thread.isEmpty()){notice("请先在侧边栏选择会话");return;}try{notice("正在读取当前会话权限…");call("session.permissions.read",new JSONObject().put("threadId",thread));}catch(Exception ex){notice("权限读取失败");}}
 
  void showPermissions() {
@@ -1707,6 +1708,7 @@ protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)mo
    agentTierName = "";
    accountControlAvailable = true;
    connectorAllowFullAccess = false;
+   connectorDefaultPermission = "ask";
    allowedRoots.clear();
    newSessionRequestId = "";
    newSessionPendingText = "";
@@ -1722,6 +1724,8 @@ protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)mo
    JSONObject caps = data.optJSONObject("capabilities");
    accountControlAvailable = caps == null || caps.optBoolean("accountControl", !"antigravity".equals(agentId));
    connectorAllowFullAccess = caps != null && caps.optBoolean("fullAccess", false);
+   String defaultMode = caps == null ? "ask" : caps.optString("defaultPermissionMode", "ask");
+   connectorDefaultPermission = ("full".equals(defaultMode) && connectorAllowFullAccess) || "auto".equals(defaultMode) ? defaultMode : "ask";
    JSONObject details = data.optJSONObject("agentDetails");
    JSONObject tier = details != null ? details.optJSONObject("tier") : null;
    agentTierName = tier != null ? tier.optString("name", "") : "";
@@ -1857,7 +1861,7 @@ protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)mo
    EditText promptField = popupUi.field("告诉 " + agentLabel + " 要做什么…", "", true);
    sheet.content.addView(promptField);
    String[] modes = connectorAllowFullAccess ? new String[]{"ask", "auto", "full"} : new String[]{"ask", "auto"};
-   final String[] selectedMode = {"ask"};
+   final String[] selectedMode = {null};
    sheet.content.addView(popupUi.label("执行权限"));
    LinearLayout modeBox = new LinearLayout(this);
    modeBox.setOrientation(LinearLayout.VERTICAL);
@@ -1865,7 +1869,7 @@ protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)mo
    drawModes[0] = () -> {
      modeBox.removeAllViews();
      for (String m : modes) {
-       modeBox.addView(popupUi.actionCard(permissionName(m), null, m.equals(selectedMode[0]), () -> {
+       modeBox.addView(popupUi.actionCard(permissionName(m), null, m.equals(selectedMode[0] == null ? connectorDefaultPermission : selectedMode[0]), () -> {
          selectedMode[0] = m;
          drawModes[0].run();
        }));
@@ -1881,8 +1885,8 @@ protected void onDestroy(){if(accounts!=null)accounts.close();if(models!=null)mo
      if (cwd.isEmpty()) { sheet.setError("请填写工作目录。"); cwdField.requestFocus(); return; }
      if (textVal.isEmpty()) { sheet.setError("请输入第一条消息。"); promptField.requestFocus(); return; }
      try {
-       JSONObject payload = new JSONObject().put("threadId", "").put("cwd", cwd).put("text", textVal)
-           .put("permissionMode", selectedMode[0]);
+       JSONObject payload = new JSONObject().put("threadId", "").put("cwd", cwd).put("text", textVal);
+       if (selectedMode[0] != null) payload.put("permissionMode", selectedMode[0]);
        String id = call("turn.start", payload);
        if (id == null) return;
        newSessionRequestId = id;

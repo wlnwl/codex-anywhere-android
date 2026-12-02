@@ -309,6 +309,8 @@ else {
     $startInfo.WorkingDirectory = $projectRoot
     $startInfo.UseShellExecute = $false
     $startInfo.EnvironmentVariables['BRIDGE_COLLAB_AGENT'] = $collaborationAgent
+    $startInfo.EnvironmentVariables['BRIDGE_DEFAULT_PERMISSION_MODE'] = Resolve-TextSetting 'BRIDGE_DEFAULT_PERMISSION_MODE' 'defaultPermissionMode' ''
+    $startInfo.EnvironmentVariables['BRIDGE_COLLAB_PERMISSION_MODE'] = Resolve-TextSetting 'BRIDGE_COLLAB_PERMISSION_MODE' 'collaborationPermissionMode' ''
     $startInfo.EnvironmentVariables['CLAUDE_BIN'] = $claudeBin
     $startInfo.CreateNoWindow = $true
     foreach ($pair in @{ HTTP_PROXY = 'httpProxy'; HTTPS_PROXY = 'httpsProxy'; NO_PROXY = 'noProxy' }.GetEnumerator()) {

@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { CollabAssignment } from '../shared/collaboration.js';
+import type { PermissionMode } from '../shared/permission-mode.js';
 import { publicError, type BridgeFrame } from '../shared/protocol.js';
 import type { CodexAppServer } from './codex-app-server.js';
 import type { AntigravityAcpServer } from './antigravity-acp.js';
@@ -20,7 +21,8 @@ type WorkerOptions = {
   worktreeStore?: string;
   runtimeName?: 'codex' | 'antigravity' | 'claude-code';
   claudeBin?: string;
-  createRuntime(cwd: string): CollaborationRuntime;
+  collaborationPermissionMode?: PermissionMode;
+  createRuntime(cwd: string, permissionMode: PermissionMode): CollaborationRuntime;
   isBusy(): boolean;
   send(frame: BridgeFrame): boolean;
 };
@@ -41,7 +43,7 @@ function taskPrompt({ projectName, task, context, files, previousResults, patche
   ].join('\n\n');
 }
 
-async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: CollabAssignment, taskSignal: AbortSignal, worktree: TaskWorktree | null,
+async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: CollabAssignment, taskSignal: AbortSignal, worktree: TaskWorktree | null, permissionMode: PermissionMode,
   pollApproval: (id: string, summary: string) => Promise<BridgeFrame>) {
   const lifetime = new AbortController();
   const signal = AbortSignal.any([taskSignal, lifetime.signal]);
@@ -56,8 +58,14 @@ async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: C
       let answer = '';
       let errorDetail = '';
       let approvalQueue = Promise.resolve();
-      async function askOperator(payload: BridgeFrame) {
-        if (!payload.approvalId || !payload.threadId || !payload.summary) throw new Error('collaboration_human_input_required');
+      async function handleApproval(payload: BridgeFrame) {
+        signal.throwIfAborted();
+        if (!payload.approvalId || !payload.threadId) throw new Error('collaboration_human_input_required');
+        if (permissionMode === 'full') {
+          await runtime.respondApproval(payload.approvalId, true, payload.threadId);
+          return;
+        }
+        if (!payload.summary) throw new Error('collaboration_human_input_required');
         const id = randomUUID();
         for (;;) {
           signal.throwIfAborted();
@@ -74,6 +82,8 @@ async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: C
       const onEvent = (frame: BridgeFrame) => {
         if (frame.requestId !== requestId) return;
         const payload = frame.payload;
+        if (threadId && payload.threadId && threadId !== payload.threadId) return;
+        if (turnId && payload.turnId && turnId !== payload.turnId) return;
         threadId = payload.threadId || threadId;
         turnId = payload.turnId || turnId;
         switch (frame.event) {
@@ -82,7 +92,7 @@ async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: C
             if (payload.phase === 'final_answer') answer = (answer + payload.delta).slice(0, 8193);
             break;
           case 'approval.requested':
-            approvalQueue = approvalQueue.then(() => askOperator(payload));
+            approvalQueue = approvalQueue.then(() => handleApproval(payload));
             approvalQueue.catch(reject);
             break;
           case 'turn.questions':
@@ -108,8 +118,7 @@ async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: C
         signal.removeEventListener('abort', abort);
         runtime.off('turn-event', onEvent);
       };
-      runtime.startTurn({ cwd, text: taskPrompt(assignment, worktree),
-        permissionMode: assignment.task.workflowId && assignment.task.workspaceEdits ? 'auto' : 'ask', requestId })
+      runtime.startTurn({ cwd, text: taskPrompt(assignment, worktree), permissionMode, requestId })
         .catch(reject);
     });
     const bounded = boundedUtf8(final, 8192);
@@ -150,7 +159,8 @@ export class CollaborationWorker {
     const { signal } = this.controller;
     while (!signal.aborted) {
       if (!this.options.isBusy()) {
-        const { assignment } = await this.request('collab.claim', { worktrees: true, runtimeName: this.options.runtimeName }) as { assignment: CollabAssignment | null };
+        const { assignment } = await this.request('collab.claim', { worktrees: true, runtimeName: this.options.runtimeName,
+          collaborationPermissionMode: this.options.collaborationPermissionMode }) as { assignment: CollabAssignment | null };
         if (assignment) {
           let status = 'completed';
           let result: string;
@@ -178,7 +188,9 @@ export class CollaborationWorker {
               result = await runClaudeCode(this.options.claudeBin || 'claude', taskCwd, taskPrompt(assignment, tree),
                 assignment.task.workspaceEdits === true, taskSignal);
             } else {
-              result = await runTask(this.options.createRuntime(taskCwd), taskCwd, assignment, taskSignal, tree, (approvalId, summary) =>
+              const permissionMode = assignment.task.workspaceEdits === false ? 'ask' : this.options.collaborationPermissionMode
+                ?? (assignment.task.workflowId && assignment.task.workspaceEdits ? 'auto' : 'ask');
+              result = await runTask(this.options.createRuntime(taskCwd, permissionMode), taskCwd, assignment, taskSignal, tree, permissionMode, (approvalId, summary) =>
                 this.request('collab.pollApproval', { projectId: assignment.projectId, taskId: assignment.task.id,
                   claimId: assignment.claimId, approvalId, summary }));
             }

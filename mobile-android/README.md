@@ -1,8 +1,8 @@
-# AI Anywhere Android 0.8.1
+# AI Anywhere Android 0.8.2
 
 ## 安装与团队登录
 
-1. 在 Android 8.0 或更新系统上安装 `AIAnywhere-0.8.1.apk`。使用相同签名的 0.7.0 和 0.8.0 均可覆盖升级，保留原设备身份。
+1. 在 Android 8.0 或更新系统上安装 `AIAnywhere-0.8.2.apk`。已安装同一签名的 0.7.0、0.8.0 或 0.8.1 时，可直接覆盖升级并保留设备身份。
 2. 打开 App，在「登录团队账号」核对服务器地址，输入团队用户名和密码。自托管用户可从「更多操作 → 连接」切换 HTTPS 中继。登录成功后，下次连接使用本机设备密钥。
 3. 在第二台手机安装 App 并登录同一团队账号。每台手机独立登记，管理员可在网页团队设置中查看和撤销设备。
 4. 新中继需先由服务器管理员初始化团队。已直接配对的控制端也可设置首个管理员。仅支持配对的旧中继可通过「更多操作 → 连接 → 使用配对链接」扫码或粘贴单次链接。
@@ -66,6 +66,7 @@ node scripts/phone-shell.mjs --root -- 'id -u'
 
 ## 多 Agent 与 Antigravity 支持
 
+- 新建直聊时，权限卡片显示所选节点的默认权限。Antigravity 节点开启自动批准后显示 **Turbo**，Codex 节点开启完全访问后显示 **完全访问**。手动选择其他权限后，该会话会使用你的选择。
 - 连接设备后 App 会读取 `connector.status` 中的 `agent`、`agentLabel`、`allowedRoots` 与 `capabilities`：接入 Antigravity 节点时界面文案、任务通知名称均自动切换为 **Antigravity**，与 Codex 节点互不干扰。
 - Antigravity 节点不显示 Codex 的 OpenAI 账号切换弹窗；点击「更多操作」→「Antigravity」可查看当前 Antigravity ACP 服务端版本与订阅层级（如 `tier`）信息。
 
@@ -81,7 +82,7 @@ node scripts/phone-shell.mjs --root -- 'id -u'
 
 Windows 上运行 `powershell -ExecutionPolicy Bypass -File build.ps1`。依赖 JDK 21、Android SDK platform/build-tools 35、libs/zxing-core-3.5.3.jar。修改协议模块后须先通过 esbuild 打包 engine/protocol.ts 至 assets/protocol.js。
 
-产物为 `out/AIAnywhere-0.8.1.apk`。本地开发签名位于 `out/development.jks`，须保留以便后续 `local.ai.anywhere` 覆盖更新，不要发布该密钥。
+产物为 `out/AIAnywhere-0.8.2.apk`。本地开发签名位于 `out/development.jks`，须保留以便后续 `local.ai.anywhere` 覆盖更新，不要发布该密钥。
 
 历史消息加载和前台自动同步曾在小米 13 / Android 16 验证。消息发送状态、历史解析和连接恢复有独立测试。
 

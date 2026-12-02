@@ -118,7 +118,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const deviceActivity = new DeviceActivity(deviceActivityPath(deviceRegistry.filePath), () => deviceRegistry.listApproved(), options.clock);
   let activityTimer: ReturnType<typeof setInterval> | undefined;
   const connectors = new Map<string, AliveWebSocket>();
-  const runtimeNames = new WeakMap<AliveWebSocket, string>();
+  const workerSettings = new WeakMap<AliveWebSocket, { runtime: string; collaborationPermissionMode?: string }>();
   const clients = new Map<string, AliveWebSocket>();
   const socketMeta = new WeakMap<AliveWebSocket, SocketMeta>();
   const activeClaim = new WeakMap<AliveWebSocket, string>();
@@ -127,8 +127,9 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       if (device.role !== 'connector' || !device.routeDeviceId) return [];
       const id = device.routeDeviceId;
       const socket = connectors.get(id);
-      const runtime = socket && runtimeNames.get(socket);
-      return [{ id, name: device.label || id, aliases: runtime ? [runtime] : [], runtime: runtime ?? '' }];
+      const settings = socket && workerSettings.get(socket);
+      return [{ id, name: device.label || id, aliases: settings ? [settings.runtime] : [], runtime: settings?.runtime ?? '',
+        ...(settings?.collaborationPermissionMode ? { collaborationPermissionMode: settings.collaborationPermissionMode } : {}) }];
     });
     const remote = (channels?.list() ?? []).filter(c => c.enabled).map(c => ({
       id: c.id, name: c.name, runtime: c.provider, aliases: agentProviders[c.provider].aliases,
@@ -330,8 +331,11 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
             if (meta.role === 'connector') {
               if (connectors.get(meta.deviceId) !== socket) throw new Error('connector_replaced');
               if (action === 'collab.claim') {
-                if (['codex', 'antigravity', 'claude-code'].includes(payload.runtimeName) && runtimeNames.get(socket) !== payload.runtimeName) {
-                  runtimeNames.set(socket, payload.runtimeName);
+                const mode = ['ask','auto','full'].includes(payload.collaborationPermissionMode) ? payload.collaborationPermissionMode : undefined;
+                const previous = workerSettings.get(socket);
+                if (['codex', 'antigravity', 'claude-code'].includes(payload.runtimeName) &&
+                    (previous?.runtime !== payload.runtimeName || previous?.collaborationPermissionMode !== mode)) {
+                  workerSettings.set(socket, { runtime: payload.runtimeName, collaborationPermissionMode: mode });
                   changed = true;
                 }
                 const result = board.claim(meta.deviceId, meta.device.id, payload.worktrees === true);

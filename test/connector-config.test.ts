@@ -5,6 +5,18 @@ import { loadConnectorConfig } from '../src/connector/config.js';
 
 const token = 'c'.repeat(32);
 
+test('full defaults require both an explicit per-node choice and the local full-access capability', () => {
+  const base = { BRIDGE_CONNECTOR_TOKEN: token, BRIDGE_DEFAULT_PERMISSION_MODE: 'full', BRIDGE_COLLAB_PERMISSION_MODE: 'full' };
+  assert.deepEqual([loadConnectorConfig(base).defaultPermissionMode, loadConnectorConfig(base).collaborationPermissionMode], ['ask', undefined]);
+  const enabled = loadConnectorConfig({ ...base, CODEX_ALLOW_FULL_ACCESS: '1' });
+  assert.equal(enabled.defaultPermissionMode, 'full');
+  assert.equal(enabled.collaborationPermissionMode, 'full');
+  const ordinary = loadConnectorConfig({ BRIDGE_CONNECTOR_TOKEN: token, CODEX_ALLOW_FULL_ACCESS: '1' });
+  assert.equal(ordinary.defaultPermissionMode, 'ask');
+  assert.equal(ordinary.collaborationPermissionMode, undefined);
+  assert.throws(() => loadConnectorConfig({ ...base, BRIDGE_COLLAB_PERMISSION_MODE: 'wrong' }), /BRIDGE_COLLAB_PERMISSION_MODE/);
+});
+
 test('connector configuration applies safe defaults and normalizes an empty device route', () => {
   const config = loadConnectorConfig(
     { BRIDGE_CONNECTOR_TOKEN: token, BRIDGE_DEVICE_ID: '   ' },

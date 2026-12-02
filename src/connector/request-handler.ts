@@ -1,5 +1,6 @@
 import { editIdentifier, editText } from './message-edit.js';
 import { publicError } from '../shared/protocol.js';
+import type { PermissionMode } from '../shared/permission-mode.js';
 import { measureOperation, operationMetrics } from './operation-metrics.js';
 import type { DesktopControls } from './desktop-controls.js';
 import type { FileUploadManager } from './file-uploads.js';
@@ -97,6 +98,8 @@ type Dependencies = {
   mode?: 'desktop' | 'headless';
   networkAccess?: boolean;
   allowFullAccess?: boolean;
+  defaultPermissionMode?: PermissionMode;
+  collaborationPermissionMode?: PermissionMode;
 };
 type DispatchContext = Dependencies & Required<Pick<BridgeRequest, 'action'>> & {
   payload: Payload;
@@ -128,7 +131,7 @@ export function createRequestHandler({
   codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, browser, accounts,
   phoneShell, dot, agent, allowedRoots, agentStatus,
   deviceLabel = deviceId, mode = desktop ? 'desktop' : 'headless',
-  networkAccess = false, allowFullAccess = false, onSessionStatuses, watchDesktopNotifications,
+  networkAccess = false, allowFullAccess = false, defaultPermissionMode, collaborationPermissionMode, onSessionStatuses, watchDesktopNotifications,
 }: Dependencies) {
   const desktopModelSelections = new Map<string, DesktopModelSelection>();
   let desktopStatusCache: (SessionStatusSnapshot & { updatedAt: number }) | null = null;
@@ -164,7 +167,7 @@ export function createRequestHandler({
         action, payload, requestId, clientId, clientDeviceId, clientChannelId,
         codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell, dot,
         agent, allowedRoots, agentStatus,
-        networkAccess, allowFullAccess, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
+        networkAccess, allowFullAccess, defaultPermissionMode, collaborationPermissionMode, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
       });
       const data = await (MEASURED_ACTIONS.has(action) ? measureOperation(action, run) : run());
       return { type: 'response', clientId, requestId, ok: true, data };
@@ -178,7 +181,7 @@ async function dispatchAction({
   action, payload, requestId, clientId, clientDeviceId, clientChannelId,
   codex, desktop, attachments, fileUploads, visualizations, downloads, deviceId, deviceLabel, mode, browser, accounts, phoneShell, dot,
   agent, allowedRoots, agentStatus,
-  networkAccess, allowFullAccess, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
+  networkAccess, allowFullAccess, defaultPermissionMode, collaborationPermissionMode, desktopModelSelections, getDesktopStatuses, refreshDesktopThreads, watchDesktopNotifications,
 }: DispatchContext) {
   const managedSession = mode === 'desktop'
     && codex.ownsManagedSession?.(String(payload.threadId || '').trim()) === true;
@@ -239,6 +242,8 @@ async function dispatchAction({
       ...(mode === 'desktop' ? { desktopOnline: desktopState?.available === true, desktopTools: desktopState?.tools || [], desktopInputOnline: desktopState?.inputAvailable === true } : {}),
       activeTurn: codex.activeTurns.size > 0,
       capabilities: { sessionDelete: mode === 'headless', networkAccess, fullAccess: allowFullAccess,
+        ...(defaultPermissionMode ? { defaultPermissionMode } : {}),
+        ...(collaborationPermissionMode ? { collaborationPermissionMode } : {}),
         ...(agent === 'antigravity' ? { antigravity: true, accountControl: false, turnSteer: false, ...(attachments.nativeInput ? { nativeImages: true } : {}) } : {}),
         ...(dot && clientDeviceId && clientChannelId ? { dot: true } : {}),
         ...(mode === 'desktop' && desktop?.controls && desktopState?.inputAvailable ? { desktopNativeState: true, desktopNativeImages: Boolean(attachments.nativeInput) } : {}),
@@ -457,6 +462,9 @@ async function dispatchAction({
   }
   if (action === 'turn.start') {
     const { edit: _edit, ...input } = payload;
+    if (!String(input.threadId || '').trim() && input.permissionMode === undefined && defaultPermissionMode) {
+      input.permissionMode = defaultPermissionMode;
+    }
     return startTurn({ codex, desktop, mode, agent, payload: input, clientId, requestId, browser, attachments, desktopModelSelections });
   }
   if (action === 'turn.steer') {

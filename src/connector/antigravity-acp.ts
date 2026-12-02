@@ -45,6 +45,8 @@ export type AntigravityAcpOptions = {
   appDataDir?: string;
   agentName?: string;
   sandbox?: boolean;
+  /** Used only by a dedicated, single-assignment ACP process. */
+  skipPermissions?: boolean;
   spawnFn?: typeof spawn;
   execFileFn?: typeof execFile;
 };
@@ -180,6 +182,7 @@ export class AntigravityAcpServer extends EventEmitter {
   appDataDir: string;
   agentName: string;
   sandbox: boolean;
+  private readonly skipPermissions: boolean;
   child: ChildProcessWithoutNullStreams | null = null;
   readyPromise: Promise<void> | null = null;
   private ready = false;
@@ -223,6 +226,7 @@ export class AntigravityAcpServer extends EventEmitter {
     this.appDataDir = String(options.appDataDir || '').trim();
     this.agentName = String(options.agentName || '').trim();
     this.sandbox = Boolean(options.sandbox);
+    this.skipPermissions = this.allowFullAccess && options.skipPermissions === true;
     this.spawnFn = options.spawnFn || spawn;
     this.execFileFn = options.execFileFn || execFile;
     this.modelSettingsPath = options.modelSettingsPath ? resolve(options.modelSettingsPath) : null;
@@ -248,6 +252,7 @@ export class AntigravityAcpServer extends EventEmitter {
       if (this.appDataDir) args.push('--app-data-dir', this.appDataDir);
       if (this.agentName) args.push('--agent', this.agentName);
       if (this.sandbox) args.push('--sandbox');
+      if (this.skipPermissions) args.push('--dangerously-skip-permissions');
 
       const child = this.spawnFn(executable, args, {
         cwd: this.allowedRoots[0] || this.runtimeCwd,
@@ -1108,7 +1113,8 @@ export class AntigravityAcpServer extends EventEmitter {
     }
     const sessionId = String(params.sessionId || '').trim();
     const options: JsonObject[] = Array.isArray(params.options) ? params.options : [];
-    const allowOption = options.find((opt) => /allow/i.test(String(opt.kind || opt.optionId || ''))) || options[0];
+    const allowOption = options.find(opt => opt.kind === 'allow_once')
+      || options.find(opt => /allow/i.test(String(opt.kind || opt.optionId || ''))) || options[0];
     const rejectOption = options.find((opt) => /reject|deny/i.test(String(opt.kind || opt.optionId || ''))) || options.at(-1) || allowOption;
     const allowOptionId = String(allowOption?.optionId || 'allow');
     const rejectOptionId = String(rejectOption?.optionId || 'deny');
@@ -1312,7 +1318,9 @@ export class AntigravityAcpServer extends EventEmitter {
       }
       if (raw.permissionModes && typeof raw.permissionModes === 'object') {
         for (const [id, mode] of Object.entries(raw.permissionModes)) {
-          if (id && PERMISSION_MODES.includes(mode)) this.sessionPermissionModes.set(id, mode);
+          if (id && PERMISSION_MODES.includes(mode)) {
+            this.sessionPermissionModes.set(id, mode === 'full' && !this.allowFullAccess ? 'ask' : mode);
+          }
         }
       }
       if (raw.turns && typeof raw.turns === 'object') {

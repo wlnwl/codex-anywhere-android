@@ -3,7 +3,7 @@ import type { CollabMember, CollabProject } from '../../src/shared/collaboration
 import { CollaborationFiles } from './collaboration-files';
 import { AgentChannelsPanel, type Channel } from './agent-channels';
 import { LocalAgentPanel, WorkerForm } from './local-agent-panel';
-import { CollaborationPlanForm } from './collaboration-plan-form';
+import { CollaborationPermissions, CollaborationPlanForm, selectedWorkspaceEdits } from './collaboration-plan-form';
 import { environmentDisplayName, type EnvironmentLabels } from './execution-environments';
 import { CollaborationTasks, statusLabels } from './collaboration-tasks';
 import { t } from './i18n';
@@ -11,7 +11,7 @@ import { t } from './i18n';
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 type Commit = (action: string, payload: Record<string, unknown>) => Promise<CollabProject | undefined>;
 type Devices = { deviceIds: string[]; onlineIds: string[]; labels: EnvironmentLabels };
-type CatalogEntry = { id: string; name: string; aliases: string[]; runtime: string };
+type CatalogEntry = { id: string; name: string; aliases: string[]; runtime: string; collaborationPermissionMode?: string };
 type BoardView = 'board' | 'local' | 'api';
 type BoardProps = Devices & { view: BoardView; setView: (view: BoardView) => void; isOwner: boolean; request: Request; revision: number; relayOnline: boolean; onClose: () => void };
 
@@ -163,7 +163,12 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [selectedWorker, setSelectedWorker] = useState('');
   const enabledMembers = project.members.filter(item => item.enabled);
-  const name = (id: string) => channels.find(c => c.id === id)?.name ?? environmentDisplayName(id, labels);
+  const name = (id: string) => {
+    const channel = channels.find(c => c.id === id);
+    if (!channel) return environmentDisplayName(id, labels);
+    return channels.some(c => c.id !== id && c.name === channel.name)
+      ? channel.name + ' · ' + id.replace(/^api:/, '').slice(0, 8) : channel.name;
+  };
   const availability = (id: string) => id.startsWith('api:')
     ? (channels.some(c => c.id === id && c.enabled) ? t('API 已启用', 'API enabled') : t('API 已暂停', 'API paused'))
     : (onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline'));
@@ -184,7 +189,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
       const parts = project.members.filter(member => contributors.includes(member.deviceId)).map(member => ({
         deviceId: member.deviceId, scope: String(data.get('scope-' + member.deviceId) || '').trim(),
       }));
-      const workflow = { ...payload, parts, workspaceEdits: data.has('workspaceEdits'), expectedOutput: String(data.get('expectedOutput') || '').trim() };
+      const workflow = { ...payload, parts, workspaceEdits: selectedWorkspaceEdits(data), expectedOutput: String(data.get('expectedOutput') || '').trim() };
       const signature = JSON.stringify(workflow);
       if (lastSubmission.current.signature !== signature) lastSubmission.current = { signature, id: crypto.randomUUID() };
       updated = await commit('collab.addWorkflow', { ...workflow, workflowId: lastSubmission.current.id });
@@ -207,6 +212,9 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         <li key={item.deviceId}><div>
           <strong>{name(item.deviceId)}</strong>
           {catalog.find(c => c.id === item.deviceId)?.runtime && <span className="collab-meta">{catalog.find(c => c.id === item.deviceId)?.runtime}</span>}
+          {catalog.find(c => c.id === item.deviceId)?.collaborationPermissionMode === 'full' && <span className="collab-meta">
+            {catalog.find(c => c.id === item.deviceId)?.runtime === 'antigravity' ? 'Turbo' : t('完全访问权限', 'Full access')}
+          </span>}
           <span className="collab-meta">{availability(item.deviceId)} · {item.deviceId.startsWith('api:') ? t('按指派领取', 'Assigned tasks') : item.enabled ? t('自动领取', 'Auto-claim on') : t('已暂停', 'Paused')}</span>
           <code>{item.workspace}</code>
         </div>{(!item.deviceId.startsWith('api:') || canManageChannels) && <button type="button" disabled={busy} onClick={() => void toggleMember(item)}>
@@ -246,8 +254,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
             {contributors.includes(member.deviceId) && <label>{t('负责范围', 'Assigned work')}<textarea required name={'scope-' + member.deviceId} maxLength={2048} rows={2} /></label>}
           </div>)}
           <label>{t('共同验收标准', 'Acceptance criteria')}<textarea required name="expectedOutput" maxLength={2048} rows={2} /></label>
-          <label className="collab-check"><input type="checkbox" name="workspaceEdits" disabled={busy} />
-            {t('允许这些 Agent 在项目沙盒内自动编辑（仍需人工批准的操作会暂停本次执行）', 'Allow agent edits in the project sandbox. Actions requiring human approval stop the run.')}</label>
+          <CollaborationPermissions disabled={busy} />
         </>}
         <label>{parallel ? t('负责集成和验证', 'Integrate and verify') : t('分配给', 'Assign to')}<select key={String(parallel)} name="target" disabled={busy} required={parallel} defaultValue={parallel ? project.members[0]?.deviceId : ''}>
           {!parallel && <option value="">{t('下一个空闲的参与设备', 'Next available worker')}</option>}

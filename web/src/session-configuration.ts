@@ -13,7 +13,18 @@ import type {
   SessionPermissionConfig,
 } from './app-types';
 
-export const SESSION_PERMISSION_MODE_KEY = 'bridge.permissionMode';
+export function permissionPreferenceKey(capabilities?: ConnectorStatus['capabilities']) {
+  // Older clients saved even the preselected "ask" value on every new chat.
+  // Keep those preferences for legacy nodes, and start a new preference for an operator-selected default.
+  const policy = capabilities?.defaultPermissionMode;
+  return policy === 'auto' || (policy === 'full' && capabilities?.fullAccess)
+    ? 'bridge.permissionMode.v2.' + policy : 'bridge.permissionMode';
+}
+
+export function resolveNewSessionPermission(preference: string | null, capabilities?: ConnectorStatus['capabilities']) {
+  const mode = normalizePermissionMode(preference ?? capabilities?.defaultPermissionMode);
+  return mode === 'full' && !capabilities?.fullAccess ? 'ask' : mode;
+}
 
 type KeyedValue<T> = { key: string; value: T };
 
@@ -84,7 +95,7 @@ export function useSessionConfiguration({
       setPermissionState({
         key: selectionKey,
         value: {
-          mode: normalizePermissionMode(loadEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentId)),
+          mode: resolveNewSessionPermission(loadEnvironmentValue(permissionPreferenceKey(connectorStatus.capabilities), environmentId), connectorStatus.capabilities),
           editable: true,
           networkAccess: connectorStatus.capabilities.networkAccess,
           allowFullAccess: connectorStatus.capabilities.fullAccess,
@@ -152,7 +163,7 @@ export function useSessionConfiguration({
         allowFullAccess: connectorStatus.capabilities.fullAccess,
       };
     }
-    if (!nextConfig.source) storeEnvironmentValue(SESSION_PERMISSION_MODE_KEY, environmentId, mode);
+    if (!nextConfig.source) storeEnvironmentValue(permissionPreferenceKey(connectorStatus?.capabilities), environmentId, mode);
     if (selectionKeyRef.current === targetKey) {
       setPermissionState({ key: targetKey, value: nextConfig });
     }

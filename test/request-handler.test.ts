@@ -68,6 +68,21 @@ function request(action, payload = {}) {
   return { action, payload, requestId: 'request-1', clientId: 'client-1' };
 }
 
+test('the node advertises its configured permissions and applies the direct default only to new sessions', async () => {
+  const modes: string[] = [];
+  const deps = createDependencies({ mode: 'headless', allowFullAccess: true, codex: { async startTurn(input) {
+    modes.push(input.permissionMode); return { threadId: 'chat' };
+  } } });
+  const handle = createRequestHandler({ ...deps, defaultPermissionMode: 'full', collaborationPermissionMode: 'auto' });
+  const caps = (await handle(request('connector.status'))).data.capabilities;
+  assert.equal(caps.defaultPermissionMode, 'full');
+  assert.equal(caps.collaborationPermissionMode, 'auto');
+  for (const input of [{}, { permissionMode: 'ask' }, { threadId: 'existing' }]) {
+    assert.equal((await handle(request('turn.start', { cwd: process.cwd(), text: 'hello', ...input }))).ok, true);
+  }
+  assert.deepEqual(modes, ['full', 'ask', undefined]);
+});
+
 test('Dot requests are offered only to an authenticated paired device and do not invoke Codex', async () => {
   const deps = createDependencies();
   const unavailable = createRequestHandler(deps);
