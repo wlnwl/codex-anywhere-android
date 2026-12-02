@@ -1,14 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { agentProviders, isAgentProvider, type AgentProvider } from '../shared/agent-providers.js';
 import type { CollabAssignment } from '../shared/collaboration.js';
 
-const defaultUrls = {
-  anthropic: 'https://api.anthropic.com/v1',
-  deepseek: 'https://api.deepseek.com',
-  'openai-compatible': 'https://api.openai.com/v1',
-};
-export type AgentProvider = keyof typeof defaultUrls;
+export type { AgentProvider } from '../shared/agent-providers.js';
 export type AgentChannel = { id: string; name: string; provider: AgentProvider; model: string; baseUrl: string; enabled: boolean };
 type StoredChannel = AgentChannel & { apiKey: string };
 type ChannelOptions = { allowedOrigins?: string[]; fetch?: typeof fetch };
@@ -80,11 +76,12 @@ export class AgentChannels {
   }
 
   private baseUrl(provider: AgentProvider, value: unknown) {
-    const raw = field(value == null || value === '' ? defaultUrls[provider] : value, 1000, 'invalid_agent_base_url');
+    const officialUrl = agentProviders[provider].baseUrl;
+    const raw = field(value == null || value === '' ? officialUrl : value, 1000, 'invalid_agent_base_url');
     let url: URL;
     try { url = new URL(raw); } catch { throw new Error('invalid_agent_base_url'); }
     if (url.protocol !== 'https:' || url.username || url.password || /[?#\\]/.test(raw)) throw new Error('invalid_agent_base_url');
-    if (url.origin !== new URL(defaultUrls[provider]).origin && !this.allowedOrigins.has(url.origin)) {
+    if (url.origin !== new URL(officialUrl).origin && !this.allowedOrigins.has(url.origin)) {
       throw new Error('agent_api_origin_not_allowed');
     }
     return url.href.replace(/\/+$/, '');
@@ -94,7 +91,7 @@ export class AgentChannels {
     const previous = this.channels.find(channel => channel.id === input.id);
     if (input.id && !previous) throw new Error('agent_channel_not_found');
     const provider = input.provider ?? previous?.provider;
-    if (provider !== 'anthropic' && provider !== 'deepseek' && provider !== 'openai-compatible') throw new Error('invalid_agent_provider');
+    if (!isAgentProvider(provider)) throw new Error('invalid_agent_provider');
     const name = field(input.name ?? previous?.name, 120, 'invalid_agent_name');
     const model = field(input.model ?? previous?.model, 200, 'invalid_agent_model');
     const baseUrl = this.baseUrl(provider, input.baseUrl ?? (provider === previous?.provider ? previous.baseUrl : undefined));

@@ -42,6 +42,9 @@ test('operator controls allowed HTTPS origins and changing the credential target
   const origin = 'https://models.example.org:441';
   const store = new AgentChannels(null, { allowedOrigins: [origin] });
   const x = store.save(input);
+  for (const provider of ['toString', '__proto__', 'unknown', 42]) {
+    assert.throws(() => store.save({ ...input, provider }), /invalid_agent_provider/);
+  }
   for (const baseUrl of ['http://models.example.org', 'https://api.anthropic.com.evil.example', origin + '.evil', 'https://user@api.anthropic.com', 'https://api.anthropic.com/?x=1']) {
     assert.throws(() => store.save({ ...input, baseUrl }), /base_url|origin_not_allowed/);
   }
@@ -52,13 +55,17 @@ test('operator controls allowed HTTPS origins and changing the credential target
   await assert.rejects(store.run(changed.id, assignment), /channel_disabled/);
 });
 
-test('Claude, DeepSeek and compatible routes use the configured model and return handoffs using only selected project data', async () => {
-  for (const provider of ['anthropic', 'deepseek', 'openai-compatible'] as AgentProvider[]) {
+test('each provider uses its official authenticated endpoint and sends only selected project data', async () => {
+  const endpoint = {
+    anthropic: 'https://api.anthropic.com/v1/messages', deepseek: 'https://api.deepseek.com/chat/completions',
+    gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+    'openai-compatible': 'https://api.openai.com/v1/chat/completions',
+  } satisfies Record<AgentProvider, string>;
+  for (const provider of Object.keys(endpoint) as AgentProvider[]) {
     let calls = 0;
     const store = new AgentChannels(null, { fetch: async (url, init) => {
       calls++;
-      const endpoint = { anthropic: 'https://api.anthropic.com/v1/messages', deepseek: 'https://api.deepseek.com/chat/completions',
-        'openai-compatible': 'https://api.openai.com/v1/chat/completions' };
       assert.equal(String(url), endpoint[provider]);
       const headers = new Headers(init?.headers);
       assert.equal(headers.get('authorization'), 'Bearer ' + secret);

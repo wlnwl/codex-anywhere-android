@@ -30,6 +30,7 @@ type SessionSidebarProps = {
   onEnvironmentChange: (environmentId: string) => void;
   onNewSession: () => void;
   onOpenCollaboration?: () => void;
+  onOpenAgentConnections?: () => void;
   onOpenTeam?: () => void;
   onClose: () => void;
   onSelect: (session: Session) => void;
@@ -57,6 +58,7 @@ export const SessionSidebar = memo(function SessionSidebar({
   onEnvironmentChange,
   onNewSession,
   onOpenCollaboration,
+  onOpenAgentConnections,
   onOpenTeam,
   onClose,
   onSelect,
@@ -110,6 +112,9 @@ export const SessionSidebar = memo(function SessionSidebar({
       <EnvironmentSwitcher value={environmentId} environmentIds={environmentIds}
         labels={environmentLabels} onRename={onEnvironmentRename}
         onlineEnvironmentIds={onlineEnvironmentIds} onChange={onEnvironmentChange} />
+      {onOpenAgentConnections && <button type="button" className="sidebar-connect-agent" aria-haspopup="dialog" onClick={onOpenAgentConnections}>
+        <SidebarIcon name="plus" />{t('连接其他 Agent', 'Connect another agent')}
+      </button>}
       {searchOpen && (
         <label className="compact-search session-search-panel">
           <span className="compact-search-icon"><SidebarIcon name="search" /></span>

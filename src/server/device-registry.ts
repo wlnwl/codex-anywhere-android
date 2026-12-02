@@ -280,10 +280,10 @@ export class DeviceRegistry {
     return approved;
   }
 
-  approve(requestId: string) {
+  approve(requestId: string, requiredRole?: AuthRole) {
     this.refresh();
     this.prune(false);
-    const index = this.state.pending.findIndex((entry) => entry.requestId === requestId);
+    const index = this.state.pending.findIndex(entry => entry.requestId === requestId && (!requiredRole || entry.role === requiredRole));
     if (index < 0) return null;
     const pending = this.state.pending[index];
     if (pending.role === 'connector' && pending.routeDeviceId && this.state.approved.some(entry =>

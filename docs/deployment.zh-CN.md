@@ -182,7 +182,7 @@ journalctl -u aianywhere-connector -n 50 --no-pager
 
 ## 3. 批准连接器并配对浏览器
 
-每个新执行节点都需要批准。回到中继主机批准连接器，并在首次部署时创建管理员。
+已有团队管理员可以在网页「连接其他 Agent → 本地 Agent → 刷新申请」核对 SHA-256 设备指纹并批准新节点。指纹可在执行设备上的连接器日志或 Windows 连接器设置目录的 `connector-fingerprint.txt` 中查看。也可以在中继主机上批准连接器。首次部署时在中继主机创建管理员。
 
 ```bash
 ./scripts/relay.sh approve
@@ -309,7 +309,7 @@ Windows 会将该连接器的配置、DPAPI 凭据和本地会话元数据隔离
 
 安装器会写入 `/etc/aianywhere/antigravity/connector.env`、`~/.aianywhere/antigravity` 并启用独立的
 `aianywhere-antigravity-connector` systemd 单元，不会覆盖现有 Codex 连接器。启动后同样需在
-Relay 主机执行 `./scripts/relay.sh approve` 批准新设备。
+团队管理员在网页核对指纹后批准，或在 Relay 主机执行 `./scripts/relay.sh approve`。
 
 ### 与 Codex 节点的差异说明
 

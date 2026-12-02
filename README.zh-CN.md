@@ -45,7 +45,8 @@ Git 项目请配置到仓库根目录。「自动」在有提交的 Git 仓库�
 
 ### 添加 Claude、DeepSeek 或自定义 Agent
 
-- **API 通道**。以管理员登录，在「协作工作台 → Agent 通道 → 添加 Agent 通道」选择 Claude、DeepSeek 或 OpenAI 兼容接口，填写模型 ID 和 API Key。可点击「测试模型」发一次小请求，再在项目中点「加入当前项目」。API Agent 只接收明确指派的任务，通过所选文件与依赖结果提供分析或建议补丁。需要写入仓库时，把集成交给本地节点。自定义 HTTPS 网关由中继管理员在 `BRIDGE_AGENT_API_ORIGINS` 中列出允许的来源，多个来源用逗号分隔。
+- **其他电脑的本地 Agent**。打开网页侧栏节点下方的「连接其他 Agent → 本地 Agent」。在执行电脑选用 Claude Code、Codex 或 Antigravity，按页面给出的 PowerShell 命令启动连接器，输入项目目录和管理员提供的连接器令牌。管理员刷新申请，核对执行电脑上的 SHA-256 指纹后批准。选择共享项目和该设备，填写同一绝对路径即可加入。已批准的设备可以直接加入项目。
+- **API 通道**。管理员打开「连接其他 Agent → 模型 API」，选择 Claude、DeepSeek、Gemini、通义千问或 OpenAI 兼容接口，填写模型 ID 和 API Key。选择共享项目后，点击「保存并加入」即可指派任务。已保存的通道可以加入多个项目。Gemini 使用 Google AI Developer API，千问预设使用百炼北京区域，其他区域的网关需在中继的 `BRIDGE_AGENT_API_ORIGINS` 配置允许的 HTTPS 来源。「测试模型」会向供应商发送一次可计费请求。API Agent 接收项目上下文、所选文件和依赖结果，可以提供分析和建议补丁，需要写入仓库时请指派本地节点。
 - **本地 Claude Code**。在执行设备安装并登录支持 `--restricted` 的 Claude Code（v2.1.248 或更高版本）。Windows 可以用 `scripts/install-connector.ps1 -Agent claude-code` 建立独立连接器，也可在已有连接器的 `connector.json` 设置 `"collaborationAgent": "claude-code"`，按需指定 `claudeBin`。填写允许的项目目录、重启连接器，并在工作台启用该节点。任务可使用工作目录内的读取工具，允许自动编辑后可写文件。
 - **多设备**。每个原生连接器报告实际运行时。项目可以同时启用不同电脑、同一电脑上的独立连接器和多个 API 通道。管理员在中继管理 API 密钥，本地 CLI 的登录由执行设备管理。
 

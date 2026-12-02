@@ -196,6 +196,13 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
   &:focus-visible { outline: 2px solid appearance.line(#6798ff); outline-offset: 2px; }
   .sidebar-tool-icon { width: 16px; height: 16px; stroke-width: 2; }
 }
+.sidebar-connect-agent {
+  display: flex; align-items: center; gap: 6px; align-self: flex-start; flex: none;
+  padding: 5px 8px; margin-bottom: 5px; border: 0; border-radius: 5px; background: transparent;
+  color: appearance.text(#a9c7fa); font-size: 12px;
+  .sidebar-tool-icon { width: 14px; height: 14px; }
+  @include interaction.hover { background: appearance.surface(#1c2a41); }
+}
 .sidebar-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 .environment-picker {
   position: relative;

@@ -199,7 +199,7 @@ journalctl -u aianywhere-connector -n 50 --no-pager
 
 ## 3. Approve the connector and pair a browser
 
-Each new execution node needs operator approval. On the relay host, approve the connector and initialize the owner account once.
+An existing team owner can open **Connect another agent → Local agent → Refresh requests** and approve the new node after matching its SHA-256 fingerprint. Read the fingerprint from the worker log or `connector-fingerprint.txt` in its Windows connector settings directory. Operators can also approve connectors from the relay host. Initialize the owner account on the host during first setup.
 
 ```bash
 ./scripts/relay.sh approve

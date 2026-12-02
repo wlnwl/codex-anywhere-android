@@ -77,7 +77,7 @@ if (-not [IO.File]::Exists($secretPath)) {
 
 $config = [PSCustomObject]@{}
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-    $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+    $config = Get-Content -Encoding UTF8 -LiteralPath $configPath -Raw | ConvertFrom-Json
 }
 
 function Get-ConfigValue {

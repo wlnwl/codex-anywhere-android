@@ -117,6 +117,67 @@ test('owner-managed API workers run selected jobs and dependent plan steps throu
 });
 const nextJson = (socket) => once(socket, 'message').then(([data]) => JSON.parse(data.toString()));
 
+test('only owners can approve pending signed connectors and reconnect them under their claimed route', { timeout: 15_000 }, async t => {
+  const server = createBridgeServer({ connectorToken: TOKEN, requireAccount: true });
+  t.after(() => server.close());
+  const addr = await server.listen(0, '127.0.0.1');
+  const url = 'ws://127.0.0.1:' + addr.port + '/ws';
+  const registry = server.deviceRegistry;
+  const client = (identity = createDeviceIdentity(), preapprove = true) =>
+    authenticateSocket({ url, registry, role: 'client', identity, preapprove });
+  const connect = (deviceId: string, identity = createDeviceIdentity()) =>
+    authenticateSocket({ url, registry, role: 'connector', deviceId, identity, token: TOKEN, preapprove: false });
+  let count = 0;
+  function rpc(socket: WebSocket, action: string, payload = {}) {
+    const requestId = String(++count);
+    return new Promise<any>(resolve => {
+      const receive = (raw: Buffer) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.type === 'relay.response' && frame.requestId === requestId) {
+          socket.off('message', receive);
+          resolve(frame);
+        }
+      };
+      socket.on('message', receive);
+      socket.send(JSON.stringify({ type: 'relay.request', requestId, action, payload }));
+    });
+  }
+  const sponsor = await client();
+  assert.equal((await rpc(sponsor.socket, 'team.bootstrap', { username: 'owner', password: 'fixture owner password' })).ok, true);
+  const owner = (await client(sponsor.identity)).socket;
+  assert.equal((await rpc(owner, 'team.createMember', { username: 'user', password: 'fixture member password' })).ok, true);
+  const loggedOut = await client(undefined, false);
+  const other = await connect('remote-pc');
+  assert.equal(other.auth.type, 'auth.pairing');
+  assert.equal((await rpc(loggedOut.socket, 'connector.pending')).error, 'account_login_required');
+  assert.equal((await rpc(loggedOut.socket, 'team.login', { username: 'user', password: 'fixture member password' })).ok, true);
+  const member = (await client(loggedOut.identity, false)).socket;
+  const browserPending = registry.requestPairing({ role: 'client', device: { ...createDeviceIdentity(), signature: '' }, address: 'fixture' });
+  const { pending } = (await rpc(owner, 'connector.pending')).data;
+  assert.equal(pending.length, 1);
+  assert.deepEqual(Object.keys(pending[0]).sort(), ['requestId', 'id', 'routeDeviceId', 'label', 'requestedAt'].sort());
+  assert.equal(pending[0].id, other.identity.id);
+  assert.equal(pending[0].routeDeviceId, 'remote-pc');
+  const approval = { requestId: pending[0].requestId };
+  assert.equal((await rpc(member, 'connector.pending')).error, 'account_forbidden');
+  assert.equal((await rpc(member, 'connector.approve', approval)).error, 'account_forbidden');
+  assert.equal((await rpc(owner, 'connector.approve', { requestId: browserPending.requestId })).error, 'connector_request_not_found');
+  assert.equal(registry.isApproved('client', browserPending), false);
+  assert.deepEqual((await rpc(owner, 'connector.approve', approval)).data,
+    { id: other.identity.id, routeDeviceId: 'remote-pc', label: 'Test device' });
+  assert.equal((await rpc(owner, 'connector.approve', approval)).error, 'connector_request_not_found');
+  const online = await connect('remote-pc', other.identity);
+  assert.equal(online.auth.type, 'auth.ok');
+  assert.equal(server.connectors.has('remote-pc'), true);
+  assert.equal((await connect('remote-pc')).auth.type, 'auth.pairing');
+  const collision = (await rpc(owner, 'connector.pending')).data.pending[0];
+  assert.equal((await rpc(owner, 'connector.approve', { requestId: collision.requestId })).error, 'device_route_conflict');
+  assert.equal(registry.isApproved('connector', other.identity), true);
+  const stale = registry.requestPairing({ role: 'connector', routeDeviceId: 'expired', device: { ...createDeviceIdentity(),
+    signature: '' }, address: 'fixture', now: Date.now() - 16 * 60_000 });
+  assert.equal((await rpc(owner, 'connector.approve', { requestId: stale.requestId })).error, 'connector_request_not_found');
+});
+
 test('required team login gates inventory, direct routes and team administration across device sessions', {timeout: 20000}, async t => {
   const relay = createBridgeServer({ connectorToken: TOKEN, requireAccount: true });
   t.after(() => relay.close());

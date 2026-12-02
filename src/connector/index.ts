@@ -21,6 +21,7 @@ import { AccountControls } from './account-controls.js';
 import { DotBridge, loadDotBridge } from './dot-bridge.js';
 import { DesktopRestarter } from './desktop-restart.js';
 import { join } from 'node:path';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { ConnectorSecureChannels } from './secure-channels.js';
 import { connectorSessionModelSettingsPath } from './session-model-settings.js';
 import { ManagedSessions, connectorManagedSessionsPath } from './managed-sessions.js';
@@ -77,6 +78,18 @@ if (!instanceLock) {
   process.exit(0);
 }
 const connectorLock = instanceLock;
+if (process.platform === 'win32') {
+  // The Windows launcher is hidden. Publish only the locally derived public-key fingerprint.
+  const path = join(stateDir, 'connector-fingerprint.txt');
+  const temp = path + '.' + process.pid + '.tmp';
+  try {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    writeFileSync(temp, deviceIdentity.id + '\n', { mode: 0o600, flag: 'wx' });
+    renameSync(temp, path);
+  } catch {
+    console.error('Could not save the public connector fingerprint to ' + path);
+  }
+}
 const antigravity = agent === 'antigravity'
   ? new AntigravityAcpServer({
     bin: antigravityBin,
@@ -260,7 +273,7 @@ function connect() {
       return;
     }
     if (message.type === 'auth.pairing') {
-      console.log('Connector device approval required. Approve the pending connector from the relay host.');
+      console.log('Connector approval required. Compare this SHA-256 fingerprint in AI Anywhere: ' + deviceIdentity.id);
       return;
     }
     if (message.type === 'auth.ok') {

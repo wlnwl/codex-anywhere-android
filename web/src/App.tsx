@@ -317,7 +317,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const [accountEnvironmentId, setAccountEnvironmentId] = useState<string | null>(null);
   const [dotEnvironmentId, setDotEnvironmentId] = useState<string | null>(null);
   const [dotOpen, setDotOpen] = useState(false);
-  const [collaborationOpen, setCollaborationOpen] = useState(false);
+  const [collaborationView, setCollaborationView] = useState<'board' | 'local' | 'api' | null>(null);
   const [supportsCollaboration, setSupportsCollaboration] = useState(false);
   const [teamAuth, setTeamAuth] = useState<BridgeMessage['teamAuth']>();
   const teamAuthRef = useRef<BridgeMessage['teamAuth']>(undefined);
@@ -1711,7 +1711,8 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     setNewSessionDialogOpen(true);
   }, [connectorStatus?.allowedRoots, connectorStatus?.capabilities.fullAccess, newSessionCwd]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
-  const openCollaboration = useCallback(() => { setDrawerOpen(false); setCollaborationOpen(true); }, []);
+  const openCollaboration = useCallback(() => { setDrawerOpen(false); setCollaborationView('board'); }, []);
+  const openAgentConnections = useCallback(() => { setDrawerOpen(false); setCollaborationView('local'); }, []);
   const requestCollaboration = useCallback(<T,>(action: string, payload: Record<string, unknown>) =>
     relayRequestsRef.current!.request<T>(action, payload, { timeoutMs: 30_000 }), []);
 
@@ -2473,6 +2474,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         onEnvironmentChange={selectEnvironment}
         onNewSession={beginNewSession}
         onOpenCollaboration={supportsCollaboration ? openCollaboration : undefined}
+        onOpenAgentConnections={supportsCollaboration ? openAgentConnections : undefined}
         onOpenTeam={teamAuth?.account ? () => { setTeamSettingsOpen(true); setDrawerOpen(false); } : undefined}
         onClose={closeDrawer}
         onSelect={selectSession}
@@ -2483,10 +2485,11 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
           currentDevice={loadOrCreateBrowserDeviceIdentity().id} onClose={() => setTeamSettingsOpen(false)} />
       </Suspense>}
 
-      {supportsCollaboration && collaborationOpen && <Suspense fallback={null}>
+      {supportsCollaboration && collaborationView && <Suspense fallback={null}>
         <CollaborationBoard request={requestCollaboration} revision={collaborationRevision} relayOnline={relayOnline}
+          view={collaborationView} setView={setCollaborationView} isOwner={teamAuth?.account?.role === 'owner'}
           deviceIds={environmentIds} onlineIds={onlineEnvironmentIds} labels={environmentLabels}
-          onClose={() => setCollaborationOpen(false)} />
+          onClose={() => setCollaborationView(null)} />
       </Suspense>}
       {accountEnvironmentId === environmentId && (
         <Suspense fallback={null}>

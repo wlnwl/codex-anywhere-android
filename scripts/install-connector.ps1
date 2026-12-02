@@ -61,7 +61,7 @@ foreach ($sourceDir in $migrationSources) {
 $existingConfig = $null
 if (Test-Path -LiteralPath $configPath -PathType Leaf) {
     try {
-        $existingConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        $existingConfig = Get-Content -Encoding UTF8 -LiteralPath $configPath -Raw | ConvertFrom-Json
     }
     catch {
         throw "Existing connector settings are invalid: $configPath. $($_.Exception.Message)"
@@ -94,7 +94,8 @@ else {
     [string] (Get-ExistingSetting -Name 'deviceId' -DefaultValue $(if ($existingConfig -and $Agent -eq 'codex') { 'personal-pc' } else { $defaultPrefix + [Guid]::NewGuid().ToString('N') }))
 }
 $effectiveDeviceLabel = if ($PSBoundParameters.ContainsKey('DeviceLabel')) { $DeviceLabel } else {
-    $defaultLabel = switch ($Agent) { 'antigravity' { "$env:COMPUTERNAME - Antigravity" }; 'claude-code' { "$env:COMPUTERNAME - Claude Code" }; default { $env:COMPUTERNAME } }
+    $labelPrefix = if ($Agent -eq 'antigravity') { 'agy' } else { $Agent }
+    $defaultLabel = '{0} {1} {2}' -f $labelPrefix, [char]0x00B7, [Environment]::MachineName
     [string] (Get-ExistingSetting -Name 'deviceLabel' -DefaultValue $defaultLabel)
 }
 if ($effectiveDeviceId -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'DeviceId must be 1-128 letters, numbers, dot, underscore, or dash.' }
@@ -252,3 +253,4 @@ Write-Output "Installed connector launcher: $backgroundLauncher"
 Write-Output "Connector credential stored with Windows DPAPI: $secretPath"
 Write-Output "Connector device key will be stored with Windows DPAPI: $deviceSecretPath"
 Write-Output "Connector settings stored outside the repository: $configPath"
+Write-Output "After startup, compare the public SHA-256 fingerprint in AI Anywhere: $(Join-Path $stateDirectory 'connector-fingerprint.txt')"

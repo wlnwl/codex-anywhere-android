@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CollabMember, CollabProject } from '../../src/shared/collaboration';
 import { CollaborationFiles } from './collaboration-files';
 import { AgentChannelsPanel, type Channel } from './agent-channels';
+import { LocalAgentPanel, WorkerForm } from './local-agent-panel';
 import { CollaborationPlanForm } from './collaboration-plan-form';
 import { environmentDisplayName, type EnvironmentLabels } from './execution-environments';
 import { CollaborationTasks, statusLabels } from './collaboration-tasks';
@@ -11,7 +12,8 @@ type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<
 type Commit = (action: string, payload: Record<string, unknown>) => Promise<CollabProject | undefined>;
 type Devices = { deviceIds: string[]; onlineIds: string[]; labels: EnvironmentLabels };
 type CatalogEntry = { id: string; name: string; aliases: string[]; runtime: string };
-type BoardProps = Devices & { request: Request; revision: number; relayOnline: boolean; onClose: () => void };
+type BoardView = 'board' | 'local' | 'api';
+type BoardProps = Devices & { view: BoardView; setView: (view: BoardView) => void; isOwner: boolean; request: Request; revision: number; relayOnline: boolean; onClose: () => void };
 
 function errorLabel(err: unknown) {
   const code = err instanceof Error ? err.message : String(err);
@@ -26,13 +28,14 @@ function errorLabel(err: unknown) {
   return code;
 }
 
-export default function CollaborationBoard({ request, revision, relayOnline, deviceIds, onlineIds, labels, onClose }: BoardProps) {
+export default function CollaborationBoard({ request, revision, relayOnline, deviceIds, onlineIds, labels, onClose, view, setView, isOwner }: BoardProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [projects, setProjects] = useState<CollabProject[] | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [canManageChannels, setCanManageChannels] = useState(false);
   const [selectedId, setSelectedId] = useState('');
+  const [selectedWorker, setSelectedWorker] = useState('');
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = saving || !relayOnline;
@@ -99,7 +102,7 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
   return <dialog ref={dialog} className="collab-board" aria-labelledby="collab-title"
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="collab-head">
-      <h2 id="collab-title">{t('协作工作台', 'Team workspace')}</h2>
+      <h2 id="collab-title">{view === 'board' ? t('协作工作台', 'Team workspace') : t('连接其他 Agent', 'Connect another agent')}</h2>
       <button type="button" className="collab-close" onClick={onClose} aria-label={t('关闭工作台', 'Close workspace')}>×</button>
     </header>
     <div className="collab-body">
@@ -109,7 +112,11 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
       {writeError && <p role="alert" className="collab-error">{writeError}</p>}
       {projects === null && !readError && <p role="status">{t('正在读取项目…', 'Loading projects…')}</p>}
       {projects !== null && <>
-        {canManageChannels && <AgentChannelsPanel channels={channels} request={request} online={relayOnline} refresh={() => setRefresh(value => value + 1)} />}
+        {view !== 'board' && <nav className="collab-connect-nav" aria-label={t('Agent 接入方式', 'Agent connection type')}>
+          <button type="button" aria-pressed={view === 'local'} onClick={() => setView('local')}>{t('本地 Agent', 'Local agent')}</button>
+          {canManageChannels && <button type="button" aria-pressed={view === 'api'} onClick={() => setView('api')}>{t('模型 API', 'Model API')}</button>}
+          <button type="button" onClick={() => setView('board')}>{t('返回协作工作台', 'Back to team workspace')}</button>
+        </nav>}
         {projects.length > 0 && <div className="collab-project-nav">
           <label>{t('共享项目', 'Shared project')}
             <select aria-label={t('共享项目', 'Shared project')} value={project?.id || ''} disabled={busy} onChange={event => { setSelectedId(event.target.value); setCreating(false); setWriteError(''); }}>
@@ -118,6 +125,11 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
           </label>
           <button type="button" disabled={busy} onClick={() => { setCreating(value => !value); setWriteError(''); }}>{creating ? t('取消', 'Cancel') : t('新建项目', 'New project')}</button>
         </div>}
+        {view !== 'local' && canManageChannels && <AgentChannelsPanel key={view + (creating ? 'new-project' : project?.id ?? '')}
+          channels={channels} project={creating ? undefined : project} initialOpen={view === 'api'}
+          request={request} online={relayOnline} refresh={() => setRefresh(value => value + 1)} />}
+        {view === 'local' && <LocalAgentPanel request={request} isOwner={isOwner} online={relayOnline}
+          onApproved={id => {setSelectedWorker(id); setRefresh(value => value + 1);}} />}
         {creating || !project
           ? <form className="collab-section collab-fields" onSubmit={createProject}>
             <h3>{t('新建共享项目', 'Create a shared project')}</h3>
@@ -126,7 +138,12 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
               placeholder={t('目标、仓库地址、分支或开发约定', 'Goals, repository URL, branch, or project conventions')} /></label>
             <button className="collab-primary" disabled={busy}>{t('创建项目', 'Create project')}</button>
           </form>
-          : <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
+          : view === 'local' ? <section className="collab-section collab-fields"><h3>{t('将设备加入项目', 'Add the worker to a project')}</h3>
+              <WorkerForm project={project} deviceIds={catalog.filter(c => !c.id.startsWith('api:')).map(c => c.id)}
+                onlineIds={onlineIds} labels={{...labels, ...Object.fromEntries(catalog.map(c => [c.id, c.name]))}}
+                busy={busy} commit={commit} selected={selectedWorker} onSelect={setSelectedWorker} />
+            </section>
+          : view === 'board' && <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
               labels={labels} busy={busy} commit={commit} request={request} revision={revision}
               channels={channels} catalog={catalog} canManageChannels={canManageChannels} />}
       </>}
@@ -145,8 +162,6 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const lastSubmission = useRef({ signature: '', id: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [selectedWorker, setSelectedWorker] = useState('');
-  const worker = deviceIds.includes(selectedWorker) ? selectedWorker : deviceIds[0] || '';
-  const member = project.members.find(item => item.deviceId === worker);
   const enabledMembers = project.members.filter(item => item.enabled);
   const name = (id: string) => channels.find(c => c.id === id)?.name ?? environmentDisplayName(id, labels);
   const availability = (id: string) => id.startsWith('api:')
@@ -196,36 +211,10 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
           <code>{item.workspace}</code>
         </div>{(!item.deviceId.startsWith('api:') || canManageChannels) && <button type="button" disabled={busy} onClick={() => void toggleMember(item)}>
           {item.deviceId.startsWith('api:') ? t('移出项目', 'Remove from project') : item.enabled ? t('暂停领取', 'Pause') : t('恢复领取', 'Resume')}</button>}</li>)}</ul>}
-      {canManageChannels && channels.some(c => c.enabled && !project.members.some(m => m.deviceId === c.id)) &&
-        <form className="collab-channel-actions" onSubmit={event => {
-          event.preventDefault();
-          const id = new FormData(event.currentTarget).get('channel');
-          void commit('collab.configureMember', { projectId: project.id, deviceId: id, workspace: '', enabled: true });
-        }}>
-          <label>{t('项目 API Agent', 'Project API agent')}<select name="channel" required>
-            {channels.filter(c => c.enabled && !project.members.some(m => m.deviceId === c.id)).map(c => <option key={c.id} value={c.id}>{c.name} · {c.model}</option>)}
-          </select></label>
-          <button disabled={busy}>{t('加入当前项目', 'Add to project')}</button>
-        </form>}
       <details className="collab-settings" open={!project.members.length || undefined} key={project.members.length ? 'members' : 'empty'}>
         <summary>{t('配置执行设备', 'Configure a worker')}</summary>
-        {worker ? <>
-          <p className="collab-help">{t('选择已配对的连接器，填写该设备上项目的绝对路径。连接器需在本机通过 BRIDGE_COLLAB_ROOTS 或 collaborationRoots 允许该目录。', 'Choose a paired connector and enter its local project path. Allow this directory in BRIDGE_COLLAB_ROOTS or collaborationRoots on the worker.')}</p>
-          <label>{t('设备', 'Device')}<select aria-label={t('设备', 'Device')} value={worker} disabled={busy} onChange={event => setSelectedWorker(event.target.value)}>
-            {deviceIds.map(id => <option key={id} value={id}>{name(id)} · {onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline')}</option>)}
-          </select></label>
-          <form className="collab-fields" key={JSON.stringify([worker, member?.workspace, member?.enabled])}
-            onSubmit={async event => { event.preventDefault(); const data = new FormData(event.currentTarget);
-              const workspace = String(data.get('workspace') ?? '').trim();
-              if (workspace) await commit('collab.configureMember', { projectId: project.id, deviceId: worker, workspace, enabled: data.has('enabled') });
-            }}>
-            <label>{t('设备上的工作目录', 'Workspace on this device')}<input name="workspace" required pattern=".*\S.*" maxLength={4096}
-              defaultValue={member?.workspace ?? ''} disabled={busy} placeholder={t('本机绝对路径', 'Absolute path on the worker')} /></label>
-            <label className="collab-check"><input type="checkbox" name="enabled" defaultChecked={member?.enabled ?? true} disabled={busy} />
-              {t('空闲时自动领取下一项任务', 'Claim the next task when idle')}</label>
-            <button disabled={busy}>{t('保存设备设置', 'Save worker settings')}</button>
-          </form>
-        </> : <p className="collab-help">{t('先将执行设备的连接器配对到此中继。', 'Pair a worker connector with this relay to get started.')}</p>}
+        <WorkerForm project={project} deviceIds={deviceIds} onlineIds={onlineIds} labels={labels} busy={busy}
+          commit={commit} selected={selectedWorker} onSelect={setSelectedWorker} />
       </details>
     </section>
     <section className="collab-section">

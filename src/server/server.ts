@@ -25,6 +25,7 @@ import { DeviceRegistry } from './device-registry.js';
 import { TeamAccounts, type TeamSession } from './team-accounts.js';
 import { CollaborationBoard } from './collaboration-board.js';
 import { AgentChannels } from './agent-channels.js';
+import { agentProviders } from '../shared/agent-providers.js';
 import { ApiTaskRunner } from './api-task-runner.js';
 import { CollabFiles } from './collaboration-files.js';
 import { ACTIVITY_INTERVAL_MS, DeviceActivity, deviceActivityPath } from './device-activity.js';
@@ -130,7 +131,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       return [{ id, name: device.label || id, aliases: runtime ? [runtime] : [], runtime: runtime ?? '' }];
     });
     const remote = (channels?.list() ?? []).filter(c => c.enabled).map(c => ({
-      id: c.id, name: c.name, runtime: c.provider, aliases: c.provider === 'anthropic' ? ['claude','anthropic'] : [c.provider],
+      id: c.id, name: c.name, runtime: c.provider, aliases: agentProviders[c.provider].aliases,
     }));
     return [...native, ...remote];
   }
@@ -360,6 +361,17 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
             } else if (action === 'device.rename') {
               if (accounts && meta.account?.role !== 'owner') throw new Error('account_forbidden');
               data = deviceRegistry.renameConnector(String(payload.deviceId || ''), payload.label);
+            } else if (action === 'connector.pending' || action === 'connector.approve') {
+              if (meta.account?.role !== 'owner') throw new Error('account_forbidden');
+              if (action === 'connector.pending') {
+                data = { pending: deviceRegistry.list().pending.filter(row => row.role === 'connector')
+                  .map(({ requestId, id, routeDeviceId, label, requestedAt }) => ({ requestId, id, routeDeviceId, label, requestedAt })) };
+              } else {
+                const approved = deviceRegistry.approve(payload.requestId, 'connector');
+                if (!approved) throw new Error('connector_request_not_found');
+                data = { id: approved.id, routeDeviceId: approved.routeDeviceId, label: approved.label };
+                changed = true;
+              }
             } else if (action === 'collab.list') {
               data = { ...board.list(), agentCatalog: agentCatalog(), ...(channels ? { channels: channels.list(), canManageChannels: meta.account?.role === 'owner' } : {}) };
             } else if (typeof action === 'string' && action.startsWith('agent.')) {
@@ -405,7 +417,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               changed = true;
             } else throw new Error('unsupported_relay_action');
             safeSend(socket, { type: 'relay.response', requestId, ok: true, data });
-            if (action === 'device.rename') publishPresence();
+            if (action === 'device.rename' || action === 'connector.approve') publishPresence();
             if (accounts && typeof action === 'string' && action.startsWith('team.') && action !== 'team.overview') closeInvalidClients();
             if (changed) {
               notifyCollaborators();
