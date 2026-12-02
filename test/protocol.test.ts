@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import {
-  appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile,
+  appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -1511,7 +1511,7 @@ test('message metadata stays in a fixed sibling row outside the bubble', async (
   assert.match(stylesSource, /&\.user\s*\{[\s\S]*?border-radius:\s*18px 18px 5px 18px;/);
   assert.match(stylesSource, /&\.assistant\s*\{[\s\S]*?border-radius:\s*18px 18px 18px 5px;/);
   assert.match(stylesSource, /--bubble-tail-color:\s*#2b55a3;[\s\S]*?var\(--bubble-tail-color\) 82%/);
-  assert.match(stylesSource, /--bubble-tail-color:\s*#131925;[\s\S]*?color:\s*#c8d1df;[\s\S]*?background:\s*var\(--bubble-tail-color\);/);
+  assert.match(stylesSource, /--bubble-tail-color:\s*#\{appearance\.pair\(#131925, #f1f5fb\)\};[^}]*color:\s*appearance\.text\(#c8d1df\);\s*background:\s*var\(--bubble-tail-color\);/);
   assert.doesNotMatch(stylesSource, /&\.assistant\s*\{[^}]*border:\s*1px/);
   assert.match(stylesSource, /&\.user::before,\s*&\.assistant::before\s*\{[\s\S]*?background:\s*var\(--bubble-tail-color\);/);
   assert.match(stylesSource, /\.message-list-content\s*>\s*:last-child\s*\{\s*margin-bottom:\s*0;/);
@@ -1526,8 +1526,8 @@ test('mobile controls suppress transient tap rectangles without hiding keyboard 
   assert.match(interactionSource, /:root\s*\{\s*-webkit-tap-highlight-color:\s*transparent;/);
   assert.match(interactionSource, /:where\(button, a\[href\], summary,[\s\S]*?touch-action:\s*manipulation;/);
   assert.match(interactionSource, /&:focus:not\(:focus-visible\)\s*\{\s*outline:\s*none;\s*\}/);
-  assert.match(stylesSource, /\.icon-button\s*\{[\s\S]*?&:focus-visible\s*\{\s*outline:\s*2px solid #6798ff;/);
-  assert.match(stylesSource, /\.environment-picker-select\.custom-select\.open \.custom-select-trigger svg\s*\{\s*stroke:\s*#77869d;/);
+  assert.match(stylesSource, /\.icon-button\s*\{[\s\S]*?&:focus-visible\s*\{\s*outline:\s*2px solid appearance\.line\(#6798ff\);/);
+  assert.match(stylesSource, /\.environment-picker-select\.custom-select\.open \.custom-select-trigger svg\s*\{\s*stroke:\s*appearance\.text\(#77869d\);/);
 });
 
 test('file-change action suppresses touch flash while retaining keyboard focus', async () => {
@@ -1537,7 +1537,7 @@ test('file-change action suppresses touch flash while retaining keyboard focus',
     /\.message-change-summary\s*\{[\s\S]*?&\.interactive\s*\{[^}]*background:\s*transparent;/,
   );
   assert.match(stylesSource, /&\.interactive:focus-visible\s*\{[^}]*background:\s*transparent;/);
-  assert.match(stylesSource, /&\.interactive:focus-visible\s*\{\s*outline:\s*2px solid #6798ff;/);
+  assert.match(stylesSource, /&\.interactive:focus-visible\s*\{\s*outline:\s*2px solid appearance\.line\(#6798ff\);/);
 });
 
 test('message presentation equality skips unchanged polling snapshots', () => {
@@ -3102,7 +3102,7 @@ test('non-writer resume errors are returned unchanged', async () => {
 });
 
 test('workspace selection cannot escape the configured root or a linked directory', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'codex-workspace-test-'));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'codex-workspace-test-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const root = join(directory, 'allowed-root');
   const child = join(root, 'demo');
@@ -3122,10 +3122,14 @@ test('workspace selection cannot escape the configured root or a linked director
   );
   const linkedOutside = join(root, 'linked-outside');
   await symlink(outsideRoot, linkedOutside, process.platform === 'win32' ? 'junction' : 'dir');
-  assert.throws(
-    () => internals.resolveAllowedWorkspace(root, join(linkedOutside, 'nested-project')),
-    /workspace_outside_allowed_root/,
-  );
+  try {
+    assert.throws(
+      () => internals.resolveAllowedWorkspace(root, join(linkedOutside, 'nested-project')),
+      /workspace_outside_allowed_root/,
+    );
+  } finally {
+    await unlink(linkedOutside);
+  }
 });
 
 test('new sessions require an explicit project directory', async () => {

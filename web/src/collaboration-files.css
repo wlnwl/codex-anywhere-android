@@ -1,0 +1,7 @@
+.collab-files { display: grid; gap: .45rem; min-width: 0; }
+.collab-files-heading, .collab-file-row { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.collab-files-heading { justify-content: space-between; }
+.collab-files .collab-file-row label { display: flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; flex: 1 1 10rem; }
+.collab-files .collab-file-row input[type=checkbox] { width: auto; min-height: 0; }
+.collab-files input[hidden] { display: none; }
+.collab-files small { opacity: .85; }

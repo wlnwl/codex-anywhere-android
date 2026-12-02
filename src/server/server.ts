@@ -22,6 +22,9 @@ import {
   type CurrentProtocol,
 } from '../shared/protocol-contract.js';
 import { DeviceRegistry } from './device-registry.js';
+import { TeamAccounts, type TeamSession } from './team-accounts.js';
+import { CollaborationBoard } from './collaboration-board.js';
+import { CollabFiles } from './collaboration-files.js';
 import { ACTIVITY_INTERVAL_MS, DeviceActivity, deviceActivityPath } from './device-activity.js';
 import { currentWebSocketSource, handleHttpRequest, normalizeUiLanguage } from './http.js';
 import {
@@ -45,7 +48,7 @@ type JsonObject = Record<string, any>;
 type AliveWebSocket = WebSocket & { isAlive?: boolean };
 type AuthenticatedDevice = Pick<DeviceAuthProof, 'id' | 'publicKey'>;
 type SocketMeta =
-  | { role: 'client'; id: string; device: AuthenticatedDevice }
+  | { role: 'client'; id: string; device: AuthenticatedDevice; account: TeamSession | null }
   | { role: 'connector'; deviceId: string; device: AuthenticatedDevice };
 type BridgeServerOptions = {
   extensionOrigins?: string[];
@@ -62,6 +65,7 @@ type BridgeServerOptions = {
   clock?: () => number;
   deviceRegistryPath?: string | null;
   deviceRegistry?: DeviceRegistry;
+  requireAccount?: boolean;
 };
 
 type AuthLimiterOptions = {
@@ -98,11 +102,43 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       options.connectorToken ? null : resolve('data/devices.json')
     );
   const deviceRegistry = options.deviceRegistry || new DeviceRegistry(configuredRegistryPath);
+  const registryPath = deviceRegistry.filePath;
+  const accounts = (options.requireAccount ?? (process.env.BRIDGE_REQUIRE_ACCOUNT === '1'))
+    ? new TeamAccounts(registryPath ? registryPath + '.team.json' : null) : null;
+  const sharedFiles = new CollabFiles(registryPath ? registryPath + '.collab-files.json' : null);
+  const board = new CollaborationBoard(registryPath ? registryPath + '.collab.json' : null,
+    (projectId, ids) => sharedFiles.resolve(projectId, ids));
   const deviceActivity = new DeviceActivity(deviceActivityPath(deviceRegistry.filePath), () => deviceRegistry.listApproved(), options.clock);
   let activityTimer: ReturnType<typeof setInterval> | undefined;
   const connectors = new Map<string, AliveWebSocket>();
   const clients = new Map<string, AliveWebSocket>();
   const socketMeta = new WeakMap<AliveWebSocket, SocketMeta>();
+  const activeClaim = new WeakMap<AliveWebSocket, string>();
+  function clientAuthorized(socket: AliveWebSocket) {
+    const meta = socketMeta.get(socket);
+    return meta?.role === 'client' && deviceRegistry.isApproved('client', meta.device)
+      && (!accounts || (meta.account !== null && accounts.isCurrent(meta.account)));
+  }
+  function connectorApproved(socket: AliveWebSocket) {
+    const meta = socketMeta.get(socket);
+    return meta?.role === 'connector' && deviceRegistry.isApproved('connector', meta.device);
+  }
+  function publishPresence() {
+    broadcastPresence(clients, connectors, deviceRegistry, clientAuthorized);
+  }
+  function closeInvalidClients() {
+    for (const client of clients.values()) {
+      const meta = socketMeta.get(client);
+      if (meta?.role !== 'client') continue;
+      if (!deviceRegistry.isApproved('client', meta.device)) client.close(4403, 'device approval revoked');
+      else if (accounts && meta.account && !accounts.isCurrent(meta.account)) client.close(4005, 'account session expired');
+    }
+  }
+  function notifyCollaborators() {
+    for (const client of clients.values()) {
+      if (clientAuthorized(client)) safeSend(client, { type: 'collab.changed' });
+    }
+  }
   const trustProxy = options.trustProxy ?? process.env.BRIDGE_TRUST_PROXY === '1';
   const sessionMaxAgeMs = positiveInteger(
     options.sessionMaxAgeMs ?? Number(process.env.BRIDGE_SESSION_MAX_AGE_MS),
@@ -116,6 +152,65 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     maxEntries: options.authMaxEntries,
     clock: options.clock,
   });
+  // Device authentication must not reset a password failure counter on reconnect.
+  const passwordLimiter = new AuthFailureLimiter({ limit: options.authFailureLimit, clock: options.clock });
+  const passwordChecks = new Set<string>();
+
+  async function checkCredentials<T>(deviceId: string, address: string, verify: () => Promise<T>) {
+    if (passwordLimiter.isBlocked(address) || passwordLimiter.isBlocked(deviceId)) throw new Error('team_auth_rate_limited');
+    if (passwordChecks.has(deviceId) || passwordChecks.size >= 4) throw new Error('team_auth_busy');
+    passwordChecks.add(deviceId);
+    try {
+      const result = await verify();
+      passwordLimiter.recordSuccess(deviceId);
+      return result;
+    } catch (error) {
+      if (error instanceof Error && error.message === 'invalid_credentials') {
+        passwordLimiter.recordFailure(address);
+        passwordLimiter.recordFailure(deviceId);
+      }
+      throw error;
+    } finally {
+      passwordChecks.delete(deviceId);
+    }
+  }
+
+  async function teamRequest(meta: Extract<SocketMeta, { role: 'client' }>, action: string, payload: JsonObject, address: string) {
+    if (!accounts) throw new Error('unsupported_relay_action');
+    const id = meta.device.id;
+    if (action === 'team.bootstrap' || action === 'team.login') {
+      if (meta.account && accounts.isCurrent(meta.account)) throw new Error('account_already_signed_in');
+      const device = deviceRegistry.listApproved().find(item => item.id === id && item.role === 'client');
+      if (!device || (action === 'team.bootstrap' && device.linkedFrom)) throw new Error('account_forbidden');
+      const session = await checkCredentials(id, address, () => action === 'team.bootstrap'
+        ? accounts.bootstrap(payload.username, payload.password, id, device.label)
+        : accounts.login(payload.username, payload.password, id, device.label));
+      if (!deviceRegistry.isApproved('client', meta.device)) {
+        accounts.logout(session);
+        throw new Error('device_not_approved');
+      }
+      return { ok: true };
+    }
+    const actor = meta.account;
+    if (!actor || !accounts.isCurrent(actor)) throw new Error('account_login_required');
+    switch (action) {
+      case 'team.overview': return accounts.overview(actor);
+      case 'team.logout': accounts.logout(actor); break;
+      case 'team.createMember':
+        await checkCredentials(id, address, () => accounts.createMember(actor, payload.username, payload.password));
+        break;
+      case 'team.setEnabled': accounts.setEnabled(actor, payload.accountId, payload.enabled); break;
+      case 'team.changePassword':
+        await checkCredentials(id, address, () => accounts.changePassword(actor, payload.currentPassword, payload.newPassword));
+        break;
+      case 'team.revokeDevice':
+        accounts.revokeDevice(actor, payload.deviceId);
+        deviceRegistry.remove('client', payload.deviceId);
+        break;
+      default: throw new Error('unsupported_relay_action');
+    }
+    return { ok: true };
+  }
 
   const httpServer = createServer((request, response) => {
     handleHttpRequest({
@@ -161,7 +256,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; deviceActivity.seen(socket); });
 
-    socket.on('message', (data) => {
+    socket.on('message', async (data) => {
       try {
         const message = parseFrame(data);
         const meta = socketMeta.get(socket);
@@ -173,7 +268,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
           const authenticated = authenticateSocket({
             socket, message, connectorToken, authChallenge,
             connectors, clients, socketMeta, authTimer,
-            authLimiter, clientAddress, deviceRegistry,
+            authLimiter, clientAddress, deviceRegistry, accounts,
             extensionOrigin: extensionOrigins.includes(String(request.headers.origin)) ? String(request.headers.origin) : '',
           });
           if (authenticated) {
@@ -181,19 +276,67 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
             deviceActivity.connected(socket, identity.role, identity.device.id);
             sessionTimer = setTimeout(() => socket.close(4005, 'authentication expired'), sessionMaxAgeMs);
             sessionTimer.unref?.();
-            broadcastPresence(clients, connectors, deviceRegistry);
+            publishPresence();
           }
           return;
         }
         deviceActivity.seen(socket);
-        if (message.type === 'relay.request' && meta.role === 'client') {
+        if (message.type === 'relay.request') {
           const requestId = String(message.requestId || '').slice(0, 128);
           try {
-            if (!deviceRegistry.isApproved('client', meta.device)) throw new Error('device_not_approved');
-            if (message.action !== 'device.rename') throw new Error('unsupported_relay_action');
-            const data = deviceRegistry.renameConnector(String(message.payload?.deviceId || ''), message.payload?.label);
+            if (!deviceRegistry.isApproved(meta.role, meta.device)) throw new Error('device_not_approved');
+            const { action } = message;
+            const payload = message.payload ?? {};
+            let data: unknown;
+            let changed = false;
+            if (meta.role === 'connector') {
+              if (connectors.get(meta.deviceId) !== socket) throw new Error('connector_replaced');
+              if (action === 'collab.claim') {
+                const result = board.claim(meta.deviceId, meta.device.id);
+                if (result.assignment) {
+                  activeClaim.set(socket, result.assignment.claimId);
+                  changed = true;
+                }
+                data = result;
+              } else if (action === 'collab.pollApproval') {
+                if (!activeClaim.has(socket) || activeClaim.get(socket) !== payload.claimId) throw new Error('collab_claim_mismatch');
+                const result = board.pollApproval(meta.deviceId, meta.device.id, payload);
+                data = { decision: result.decision };
+                changed = result.changed;
+              } else if (action === 'collab.finish') {
+                data = board.finish(meta.deviceId, meta.device.id, payload);
+                if (activeClaim.get(socket) === payload.claimId) activeClaim.delete(socket);
+                changed = true;
+              } else throw new Error('unsupported_relay_action');
+            } else if (typeof action === 'string' && action.startsWith('team.')) {
+              data = await teamRequest(meta, action, payload, clientAddress);
+            } else if (!clientAuthorized(socket)) {
+              throw new Error('account_login_required');
+            } else if (action === 'device.rename') {
+              if (accounts && meta.account?.role !== 'owner') throw new Error('account_forbidden');
+              data = deviceRegistry.renameConnector(String(payload.deviceId || ''), payload.label);
+            } else if (action === 'collab.list') {
+              data = board.list();
+            } else if (action === 'collab.deleteProject') {
+              const projectId = board.deleteProject(payload.projectId);
+              // Once the board is committed, a failed file cleanup is safe to retry.
+              try { sharedFiles.removeProject(projectId); }
+              finally { notifyCollaborators(); }
+              data = { ok: true };
+            } else if (['collab.files.list', 'collab.files.add', 'collab.files.remove'].includes(action)) {
+              if (!board.projectExists(payload.projectId)) throw new Error('collab_project_not_found');
+              if (action === 'collab.files.remove' && board.fileInUse(payload.projectId, payload.fileId)) throw new Error('collab_file_in_use');
+              data = sharedFiles.handle(action, payload);
+              changed = action !== 'collab.files.list';
+            } else if (['collab.createProject', 'collab.configureMember', 'collab.addTask', 'collab.addWorkflow', 'collab.retryTask', 'collab.decideApproval'].includes(action)) {
+              data = board.edit(action, payload, route => deviceRegistry.listApproved()
+                .find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id);
+              changed = true;
+            } else throw new Error('unsupported_relay_action');
             safeSend(socket, { type: 'relay.response', requestId, ok: true, data });
-            broadcastPresence(clients, connectors, deviceRegistry);
+            if (action === 'device.rename') publishPresence();
+            if (accounts && typeof action === 'string' && action.startsWith('team.') && action !== 'team.overview') closeInvalidClients();
+            if (changed) notifyCollaborators();
           } catch (error) {
             safeSend(socket, { type: 'relay.response', requestId, ok: false, error: publicError(error) });
           }
@@ -204,9 +347,14 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
           return;
         }
         if (meta.role === 'client') {
-          routeClientMessage({ socket, meta, message, connectors });
+          if (!clientAuthorized(socket)) {
+            safeSend(socket, { type: 'channel.error', error: 'account_login_required' });
+            return;
+          }
+          routeClientMessage({ socket, meta, message, connectors, connectorApproved });
         } else {
-          routeConnectorMessage({ message, clients, meta });
+          if (socket !== connectors.get(meta.deviceId) || !connectorApproved(socket)) return;
+          routeConnectorMessage({ message, clients, meta, clientAuthorized });
         }
       } catch (error) {
         safeSend(socket, { type: 'error', error: publicError(error) });
@@ -226,7 +374,15 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         }
       }
       if (meta.role === 'connector' && connectors.get(meta.deviceId) === socket) connectors.delete(meta.deviceId);
-      broadcastPresence(clients, connectors, deviceRegistry);
+      const claimId = activeClaim.get(socket);
+      if (claimId) {
+        try {
+          if (board.disconnected(claimId)) notifyCollaborators();
+        } catch {
+          console.error('Failed to save disconnected collaboration task; check the private registry directory.');
+        }
+      }
+      publishPresence();
     });
     safeSend(socket, {
       type: 'auth.challenge', challenge: authChallenge, protocol: createProtocolOffer(),
@@ -248,7 +404,8 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       socket.isAlive = false;
       socket.ping();
     }
-    broadcastPresence(clients, connectors, deviceRegistry);
+    closeInvalidClients();
+    publishPresence();
   }, heartbeatIntervalMs);
   heartbeat.unref?.();
 
@@ -281,7 +438,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
 
 function authenticateSocket({
   socket, message, connectorToken, authChallenge,
-  connectors, clients, socketMeta, authTimer, authLimiter, clientAddress, deviceRegistry, extensionOrigin,
+  connectors, clients, socketMeta, authTimer, authLimiter, clientAddress, deviceRegistry, extensionOrigin, accounts,
 }: {
   socket: AliveWebSocket;
   message: JsonObject;
@@ -295,6 +452,7 @@ function authenticateSocket({
   clientAddress: string;
   deviceRegistry: DeviceRegistry;
   extensionOrigin: string;
+  accounts: TeamAccounts | null;
 }) {
   const authType = String(message.type || '');
   const role = message.role === 'connector' ? 'connector' : message.role === 'client' ? 'client' : '';
@@ -344,6 +502,7 @@ function authenticateSocket({
     let valid = false;
     try {
       valid = Boolean(sponsor && extensionOrigin && deviceRegistry.isApproved('client', sponsor)
+        && (!accounts || accounts.session(sponsor.id))
         && verifyDeviceAuthProof(sponsor, { challenge: authChallenge, role: 'client',
           authProof: browserLinkContext(extensionOrigin, device) }));
     } catch { /* Invalid or differently scoped sponsor proof. */ }
@@ -440,18 +599,22 @@ function authenticateSocket({
     socketMeta.set(socket, {
       role, deviceId, device: { id: device.id, publicKey: device.publicKey },
     });
-    safeSend(socket, { type: 'auth.ok', role, deviceId, protocol, authMode });
+    safeSend(socket, { type: 'auth.ok', role, deviceId, protocol, authMode, collaboration: true });
     return true;
   }
   const id = createId('client');
+  const account = accounts?.session(device.id) ?? null;
+  const authorized = !accounts || account !== null;
   clients.set(id, socket);
   socketMeta.set(socket, {
-    role, id, device: { id: device.id, publicKey: device.publicKey },
+    role, id, device: { id: device.id, publicKey: device.publicKey }, account,
   });
   safeSend(socket, {
-    type: 'auth.ok', role, clientId: id,
-    devices: [...connectors.keys()].sort(),
-    environments: connectorInventory(deviceRegistry, connectors),
+    type: 'auth.ok', role, clientId: id, collaboration: authorized,
+    devices: authorized ? [...connectors.keys()].sort() : [],
+    environments: authorized ? connectorInventory(deviceRegistry, connectors) : [],
+    ...(accounts ? { teamAuth: { required: true, configured: accounts.configured,
+      account: account ? { id: account.accountId, username: account.username, role: account.role } : null } } : {}),
     protocol,
     authMode,
   });
@@ -470,16 +633,17 @@ function rejectAuthentication(
   return false;
 }
 
-function routeClientMessage({ socket, meta, message, connectors }: {
+function routeClientMessage({ socket, meta, message, connectors, connectorApproved }: {
   socket: AliveWebSocket;
   meta: Extract<SocketMeta, { role: 'client' }>;
   message: JsonObject;
   connectors: Map<string, AliveWebSocket>;
+  connectorApproved: (socket: AliveWebSocket) => boolean;
 }) {
   const deviceId = String(message.deviceId || 'personal-pc');
   const connector = connectors.get(deviceId);
   if (isSecureClientFrame(message.type)) {
-    if (!connector) {
+    if (!connector || !connectorApproved(connector)) {
       safeSend(socket, { type: 'channel.error', error: 'connector_offline', deviceId });
       return;
     }
@@ -505,15 +669,16 @@ function routeClientMessage({ socket, meta, message, connectors }: {
   safeSend(socket, { type: 'error', requestId: message.requestId, error: 'secure_channel_required' });
 }
 
-function routeConnectorMessage({ message, clients, meta }: {
+function routeConnectorMessage({ message, clients, meta, clientAuthorized }: {
   message: JsonObject;
   clients: Map<string, AliveWebSocket>;
   meta: Extract<SocketMeta, { role: 'connector' }>;
+  clientAuthorized: (socket: AliveWebSocket) => boolean;
 }) {
   if (isSecureConnectorFrame(message.type)) {
     const clientId = String(message.clientId || '');
     const client = clients.get(clientId);
-    if (!client) return;
+    if (!client || !clientAuthorized(client)) return;
     if (message.type === 'channel.accept') {
       const responder = message.accept?.transcript?.responder;
       if (responder?.id !== meta.device.id || responder?.publicKey !== meta.device.publicKey) return;
@@ -545,13 +710,14 @@ function broadcastPresence(
   clients: Map<string, AliveWebSocket>,
   connectors: Map<string, AliveWebSocket>,
   registry: DeviceRegistry,
+  clientAuthorized: (socket: AliveWebSocket) => boolean,
 ) {
   const payload = {
     type: 'presence',
     devices: [...connectors.keys()].sort(),
     environments: connectorInventory(registry, connectors),
   };
-  for (const socket of clients.values()) safeSend(socket, payload);
+  for (const socket of clients.values()) if (clientAuthorized(socket)) safeSend(socket, payload);
 }
 
 function connectorInventory(registry: DeviceRegistry, connectors: Map<string, AliveWebSocket>) {

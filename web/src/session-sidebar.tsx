@@ -29,6 +29,8 @@ type SessionSidebarProps = {
   onSearchChange: (search: string) => void;
   onEnvironmentChange: (environmentId: string) => void;
   onNewSession: () => void;
+  onOpenCollaboration?: () => void;
+  onOpenTeam?: () => void;
   onClose: () => void;
   onSelect: (session: Session) => void;
 };
@@ -54,6 +56,8 @@ export const SessionSidebar = memo(function SessionSidebar({
   onSearchChange,
   onEnvironmentChange,
   onNewSession,
+  onOpenCollaboration,
+  onOpenTeam,
   onClose,
   onSelect,
 }: SessionSidebarProps) {
@@ -70,7 +74,7 @@ export const SessionSidebar = memo(function SessionSidebar({
   return (
     <aside className={`sidebar ${open ? 'open' : ''}`} aria-label={t('会话列表', 'Session list')}>
       <div className="sidebar-head">
-        <div><p className="eyebrow">CODEX ANYWHERE</p></div>
+        <div><p className="eyebrow">AI ANYWHERE</p></div>
         <div className="sidebar-actions">
           <button className="sidebar-tool" onClick={onNewSession} aria-label={t('新会话', 'New session')} title={t('新会话', 'New session')}>
             <SidebarIcon name="plus" />
@@ -91,6 +95,18 @@ export const SessionSidebar = memo(function SessionSidebar({
           </button>
         </div>
       </div>
+      {onOpenTeam && <button type="button" className="sidebar-collab" aria-haspopup="dialog" onClick={onOpenTeam}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <circle cx="12" cy="8" r="3.5" /><path d="M4.5 21v-2.5a7.5 7.5 0 0 1 15 0V21" />
+        </svg>
+        {t('团队账号与设备', 'Team account and devices')}
+      </button>}
+      {onOpenCollaboration && <button type="button" className="sidebar-collab" aria-haspopup="dialog" onClick={onOpenCollaboration}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /><path d="M7 10v6a2 2 0 0 0 2 2h5M10 6h6a2 2 0 0 1 2 2v6" />
+        </svg>
+        {t('协作工作台', 'Team workspace')}
+      </button>}
       <EnvironmentSwitcher value={environmentId} environmentIds={environmentIds}
         labels={environmentLabels} onRename={onEnvironmentRename}
         onlineEnvironmentIds={onlineEnvironmentIds} onChange={onEnvironmentChange} />

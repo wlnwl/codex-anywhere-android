@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-AI Anywhere builds on the MIT-licensed Codex Anywhere upstream project ([Upstream project](https://github.com/gaotong132/codex-anywhere)), adding **Antigravity (`agy acp`)** backend support alongside **Codex**, a standalone **AI Anywhere Android `0.7.0`** app (`local.ai.anywhere`), and Codex account controls. The upstream Web and relay documentation below corresponds to v0.4.5.
+AI Anywhere builds on the MIT-licensed Codex Anywhere upstream project ([Upstream project](https://github.com/gaotong132/codex-anywhere)), adding **Antigravity (`agy acp`)** backend support alongside **Codex**, a standalone **AI Anywhere Android `0.8.0`** app (`local.ai.anywhere`), and Codex account controls. The upstream Web and relay documentation below corresponds to v0.4.5.
 
-[Android setup and build (`AIAnywhere-0.7.0.apk`)](mobile-android/README.md) · [Deployment guide](docs/deployment.md)
+[Android setup and build (`AIAnywhere-0.8.0.apk`)](mobile-android/README.md) · [Deployment guide](docs/deployment.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](docs/release-0.4.5.md) · [Documentation index](docs/README.md)
 
@@ -17,13 +17,33 @@ Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](docs/release-
   <img src="docs/assets/readme-hero.png" alt="AI Anywhere lets a mobile browser follow Codex and Antigravity work, preview linked source files, and continue sessions running on your own computer" width="100%">
 </p>
 
-AI Anywhere is a single-user, self-hosted Web and Android bridge for Codex and Antigravity (`agy acp`) sessions on your own execution nodes.
+AI Anywhere is a self-hosted development platform for Codex and Antigravity (`agy acp`). Paired browsers can share a project board and assign development and review tasks to agents on different machines.
 Follow work from a phone, continue a task, send images, preview linked source files, and bring generated
 files back without exposing a personal computer to the public internet. Agent runtimes and project files remain on
 the selected connector node; a small relay you control provides the remote meeting point.
 
-AI Anywhere is designed for personal use, with conversations stored on your execution nodes.
-It does not provide multi-user hosting, a general remote shell or automatic session forks.
+One relay serves one trusted development team. Members can operate its approved connectors and access their chat sessions and shared projects. Direct chat history stays on the execution nodes.
+
+### Team accounts and devices
+
+New installations created with `scripts/relay.sh setup` enable team accounts. For an existing deployment, set `BRIDGE_REQUIRE_ACCOUNT=1` in the relay environment and restart. Use an approved controller to set up the first owner. The owner creates members and can disable an account or revoke a device. New controllers pair first and then sign in. Use a password of at least 12 characters and HTTPS/WSS for remote access. The relay remembers the account through the controller's signed device identity.
+
+### Parallel development
+
+Enable at least two project connectors and choose **Parallel development with multiple agents** in the new task form. Give each contributor a file or module to change, enter the team's acceptance criteria and choose an integrator. The relay queues all assignments atomically. After every contributor finishes, the integrator receives their complete handoffs, including available small patches, and can combine and verify the work in its own checkout. Record the base commit in the shared project context. Use Git branches or shared files for larger changes.
+
+Select the workspace editing option if contributors should edit their assigned checkouts. When an agent requests approval, expand the running task to inspect the operation and allow it once or decline it. The worker applies the decision to that request and continues the same turn.
+
+The task design draws on explicit outputs in [CrewAI Tasks](https://docs.crewai.com/en/concepts/tasks) and the developer/reviewer division in [AutoGen's team example](https://github.com/microsoft/autogen/blob/main/python/samples/agentchat_chainlit/README.md).
+
+### Hand work between two agents
+
+1. Start and approve a connector on each computer. On Windows set `"collaborationRoots": ["D:\\work\\my-project"]` in each connector's `connector.json`. On Linux set `BRIDGE_COLLAB_ROOTS=/srv/work/my-project`. Use existing directories within the connector's allowed roots and restart it. Each machine can use its own path.
+2. Sign in and open the team workspace in a paired browser and create a project with a shared goal. Configure each worker's local directory and enable automatic claims.
+3. Assign an implementation task to Codex. Assign a review to Antigravity and select the implementation under **Wait for task**. After implementation completes, the reviewer receives its result. Independent tasks can run in parallel. Leaving a task unassigned lets the next eligible worker claim it.
+4. Upload UTF-8 source files, notes or patches to the project. Select the files each task needs. A file can hold up to 32 KiB, with 64 KiB total per task. Agents share their results and small patches when the runtime supplies them. Each machine uses its own checkout. Include the repository, branch and commit in the project context when workers need the same revision.
+
+The relay stores shared project context, worker paths, tasks, results and uploaded files. In team account mode, signed-in members can view them. Individual chat and file previews use the existing encrypted device channel. An interrupted task records its status for review before a manual retry.
 
 > [!IMPORTANT]
 > This is an unofficial community project. It is not affiliated with or endorsed by OpenAI.
@@ -41,7 +61,7 @@ Open **More actions → Appearance** on Android, or use the sun and moon switch 
 
 Account management requires the connector from this repository and a Codex version that supports the account and device-code APIs.
 
-AI Anywhere `0.7.0` uses the independent Android package ID `local.ai.anywhere` (`AI Anywhere` / `AIAnywhere-0.7.0.apk`), so it installs alongside older `Codex Anywhere` (`local.codex.anywhere`) builds without overwriting them and pairs separately with your relay.
+AI Anywhere `0.8.0` uses the independent Android package ID `local.ai.anywhere` (`AI Anywhere` / `AIAnywhere-0.8.0.apk`), so it installs alongside older `Codex Anywhere` (`local.codex.anywhere`) builds without overwriting them and pairs separately with your relay.
 
 ## What it does
 
@@ -120,10 +140,7 @@ Windows connector ── outbound WSS ────┘       └── loopback W
         └── Codex Desktop / app-server + local projects          └── Codex CLI app-server + ECS workspaces
 ```
 
-Every connector has a stable route and connects outward to the relay. The browser opens one authenticated
-end-to-end encrypted channel to the selected route. Application requests, responses, events, previews, and
-file chunks stay on that channel; the relay authenticates devices and routes ciphertext without keeping a
-conversation database.
+Every connector has a stable route and connects outward to the relay. Direct chat, previews and file chunks use an authenticated end-to-end encrypted channel to the selected connector. The team workspace uses authenticated relay requests so the relay can store shared projects and coordinate the work queue.
 
 Each connector starts its own Codex app-server. A Windows connector uses `desktop` mode: existing Desktop
 sessions keep Desktop ownership, subscribe to bounded live operational state, and read history through paginated adaptive polling. A Linux/ECS connector uses `headless`

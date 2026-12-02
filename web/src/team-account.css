@@ -1,0 +1,26 @@
+.team-fields { display: grid; gap: 12px; }
+.team-fields label { display: grid; gap: 5px; font-size: 14px; }
+.team-fields input { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; }
+.team-fields small, .team-row small { color: var(--appearance-muted, #94a4bd); }
+.team-login-card .team-fields { text-align: start; }
+.team-message { overflow-wrap: anywhere; color: var(--appearance-warning, #e4a786); }
+.team-dialog { width: min(480px, calc(100vw - 26px)); max-height: 88dvh; padding: 0; margin: auto; box-sizing: border-box; border: 1px solid var(--appearance-border, #344155); border-radius: 16px; color: var(--appearance-text, #e8effa); background: var(--appearance-surface, #111a29); }
+.team-dialog[open] { display: flex; flex-direction: column; }
+.team-dialog::backdrop { background: #040915bb; }
+.team-dialog header { display: flex; align-items: center; justify-content: space-between; padding: 13px 18px; border-bottom: 1px solid var(--appearance-border, #344155); }
+.team-dialog h2, .team-dialog h3, .team-dialog p { margin: 0; }
+.team-dialog h2 { font-size: 19px; }
+.team-dialog h3 { font-size: 16px; }
+.team-scroll { overflow-y: auto; padding: 0 18px 18px; }
+.team-dialog section { display: grid; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--appearance-border, #344155); }
+.team-dialog button, .team-dialog input { border-radius: 8px; padding: 7px 10px; background: var(--appearance-control, #1c2b40); color: inherit; border: 1px solid var(--appearance-border, #344155); }
+.team-dialog button { cursor: pointer; }
+.team-dialog button:disabled { opacity: .5; cursor: wait; }
+.team-dialog .team-row { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; min-width: 0; font-size: 14px; }
+.team-row div { min-width: 0; }
+.team-row div small { display: block; }
+.team-row button { margin-inline-start: auto; flex-shrink: 0; }
+.team-dialog details summary { cursor: pointer; padding-block: 6px; }
+.team-dialog details .team-fields { margin-block-start: 10px; }
+.team-dialog .team-confirm { display: flex; flex-wrap: wrap; }
+.team-confirm p { flex: 1 0 100%; }

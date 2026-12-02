@@ -19,6 +19,8 @@ let channel: BrowserSecureChannel | null = null;
 let identity: ReturnType<typeof createDeviceIdentity>;
 let route = '', relayOrigin = '', epoch = 0, channelEpoch = 0;
 let authenticated = false, channelAttempts = 0;
+let teamGate: 'team.bootstrap' | 'team.login' | null = null;
+let teamAccount = '', teamRequestId = '', teamSequence = 0;
 let devices: any[] = [], onlineDevices = new Set<string>(), inventoryComplete = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -221,6 +223,7 @@ function openRelay(target: URL, pairing: ReturnType<typeof parseBrowserPairingCr
   socket = null;
   previous?.close();
   authenticated = false;
+  teamGate = null; teamAccount = ''; teamRequestId = '';
   channelAttempts = 0;
   onlineDevices.clear();
   devices = [];
@@ -248,12 +251,23 @@ function openRelay(target: URL, pairing: ReturnType<typeof parseBrowserPairingCr
           protocol: message.protocol,
         });
       } else if (message.type === 'auth.ok') {
-        authenticated = true;
         pairing = null;
         relayRecoveryAllowed = true;
         relayAttempts = 0;
-        emit('authenticated');
+        if (message.teamAuth?.required && !message.teamAuth.account) {
+          authenticated = false;
+          teamGate = message.teamAuth.configured ? 'team.login' : 'team.bootstrap';
+          emit('teamRequired', { setup: teamGate === 'team.bootstrap', connection });
+          return;
+        }
+        authenticated = true;
+        teamAccount = String(message.teamAuth?.account?.username || '');
+        emit('authenticated', { teamAccount });
         updatePresence(message);
+      } else if (message.type === 'relay.response' && teamRequestId && message.requestId === teamRequestId) {
+        teamRequestId = '';
+        if (!message.ok) emit('teamError', { message: String(message.error || 'team_request_failed') });
+        else if (relayTarget) openRelay(relayTarget, null, true);
       } else if (message.type === 'presence' && authenticated) {
         updatePresence(message);
       } else if (authenticated && channel) {
@@ -302,6 +316,27 @@ function openRelay(target: URL, pairing: ReturnType<typeof parseBrowserPairingCr
   relayRecoveryAllowed = relayRetryPending = false;
   relayAttempts = 0;
   openRelay(target, pairing, false);
+};
+
+(globalThis as any).teamSignIn = (connection: number, username: string, password: string) => {
+  if (connection !== epoch || !teamGate || teamRequestId || socket?.readyState !== WebSocket.OPEN) {
+    emit('teamError', { message: 'connection_expired' });
+    return;
+  }
+  teamRequestId = 'native-account-' + (++teamSequence);
+  if (!send({ type: 'relay.request', requestId: teamRequestId, action: teamGate, payload: {username,password} })) {
+    teamRequestId = '';
+    emit('teamError', { message: 'connection_expired' });
+  }
+};
+
+(globalThis as any).teamSignOut = () => {
+  if (!isRelayReady() || !teamAccount || teamRequestId) return;
+  teamRequestId = 'native-account-' + (++teamSequence);
+  if (!send({ type:'relay.request', requestId:teamRequestId, action:'team.logout', payload:{} })) {
+    teamRequestId = '';
+    emit('teamError', { message: 'connection_expired' });
+  }
 };
 
 (globalThis as any).setForeground = (active: boolean) => {

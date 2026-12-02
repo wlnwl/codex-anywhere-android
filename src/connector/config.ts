@@ -17,6 +17,7 @@ export type ConnectorConfig = {
   antigravityAppDataDir: string;
   stateDir: string;
   allowedRoots: string[];
+  collaborationRoots: string[];
   networkAccess: boolean;
   allowFullAccess: boolean;
   allowAnyFileDownload: boolean;
@@ -71,6 +72,8 @@ export function loadConnectorConfig(
     antigravityAppDataDir: String(environment.ANTIGRAVITY_APP_DATA_DIR || '').trim(),
     stateDir,
     allowedRoots: configuredAllowedRoots.length ? configuredAllowedRoots : [workingDirectory],
+    collaborationRoots: String(environment.BRIDGE_COLLAB_ROOTS || '')
+      .split(delimiter).map(value => value.trim()).filter(Boolean),
     networkAccess: environment.CODEX_NETWORK_ACCESS === '1',
     allowFullAccess: environment.CODEX_ALLOW_FULL_ACCESS === '1',
     allowAnyFileDownload: environment.CODEX_ALLOW_ANY_FILE_DOWNLOAD === '1',

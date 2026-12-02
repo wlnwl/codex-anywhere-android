@@ -1,0 +1,251 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { CollabMember, CollabProject } from '../../src/shared/collaboration';
+import { CollaborationFiles } from './collaboration-files';
+import { environmentDisplayName, type EnvironmentLabels } from './execution-environments';
+import { CollaborationTasks, statusLabels } from './collaboration-tasks';
+import { t } from './i18n';
+
+type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
+type Commit = (action: string, payload: Record<string, unknown>) => Promise<CollabProject | undefined>;
+type Devices = { deviceIds: string[]; onlineIds: string[]; labels: EnvironmentLabels };
+type BoardProps = Devices & { request: Request; revision: number; relayOnline: boolean; onClose: () => void };
+
+function errorLabel(err: unknown) {
+  const code = err instanceof Error ? err.message : String(err);
+  if (code === 'collab_workspace_absolute_required') return t('请输入执行设备上的绝对路径。', 'Enter an absolute path on the worker.');
+  if (code === 'collab_member_busy') return t('设备正在执行任务。完成后可更改它的设置。', 'Wait for the current task to finish before changing this worker.');
+  if (code === 'collab_project_busy') return t('项目有正在执行的任务。完成后可删除项目。', 'Wait for running tasks to finish before deleting the project.');
+  if (code === 'collab_connector_not_approved') return t('此设备需要重新配对。', 'Pair this connector again.');
+  if (code === 'collab_invalid_files') return t('每项任务最多可选 32 个共享文件。', 'Select up to 32 shared files per task.');
+  if (code === 'collab_task_not_failed') return t('此任务已由其他控制端重新排队。', 'Another controller has already requeued this task.');
+  if (code === 'collab_approval_expired') return t('这次审批请求已失效，请查看任务的最新状态。', 'This approval request expired. Check the latest task status.');
+  if (code === 'collab_approval_decided') return t('其他设备已经处理了这次审批。', 'Another device already decided this request.');
+  return code;
+}
+
+export default function CollaborationBoard({ request, revision, relayOnline, deviceIds, onlineIds, labels, onClose }: BoardProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [projects, setProjects] = useState<CollabProject[] | null>(null);
+  const [selectedId, setSelectedId] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = saving || !relayOnline;
+  const [readError, setReadError] = useState('');
+  const [writeError, setWriteError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const mutating = useRef(false);
+  const project = projects?.find(item => item.id === selectedId) ?? projects?.[0];
+
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+
+  useEffect(() => {
+    if (!relayOnline) return;
+    let current = true;
+    request<{ projects: CollabProject[] }>('collab.list', {}).then(response => {
+      if (current) { setProjects(response.projects); setReadError(''); }
+    }).catch(error => { if (current) setReadError(errorLabel(error)); });
+    return () => { current = false; };
+  }, [request, revision, refresh, relayOnline]);
+
+  const commit: Commit = async (action, payload) => {
+    if (mutating.current || !relayOnline) return;
+    mutating.current = true;
+    setSaving(true);
+    setWriteError('');
+    try {
+      if (action === 'collab.deleteProject') {
+        await request(action, payload);
+        setProjects(previous => previous?.filter(item => item.id !== payload.projectId) ?? []);
+        return;
+      }
+      const { project: updated } = await request<{ project: CollabProject }>(action, payload);
+      setProjects(previous => {
+        const list = previous ?? [];
+        return list.some(item => item.id === updated.id)
+          ? list.map(item => item.id === updated.id ? updated : item) : [...list, updated];
+      });
+      return updated;
+    } catch (error) {
+      setWriteError(errorLabel(error));
+    } finally {
+      setSaving(false);
+      mutating.current = false;
+    }
+  };
+
+  async function createProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const name = String(data.get('name') ?? '').trim();
+    if (!name) return;
+    const created = await commit('collab.createProject', { name, context: String(data.get('context') ?? '').trim() });
+    if (created) { setSelectedId(created.id); setCreating(false); }
+  }
+
+  return <dialog ref={dialog} className="collab-board" aria-labelledby="collab-title"
+    onCancel={event => { event.preventDefault(); onClose(); }}>
+    <header className="collab-head">
+      <h2 id="collab-title">{t('协作工作台', 'Team workspace')}</h2>
+      <button type="button" className="collab-close" onClick={onClose} aria-label={t('关闭工作台', 'Close workspace')}>×</button>
+    </header>
+    <div className="collab-body">
+      <p className="collab-privacy">{t('项目、任务、结果和共享文件保存在自托管中继，向获准访问该团队的控制端共享。', 'The relay stores project context, tasks, results and shared files for this team’s authorized controllers.')}</p>
+      {!relayOnline && <p role="status">{t('正在重新连接中继…', 'Reconnecting to the relay…')}</p>}
+      {readError && <div role="alert" className="collab-error">{readError} <button type="button" disabled={!relayOnline} onClick={() => setRefresh(value => value + 1)}>{t('重新加载', 'Reload')}</button></div>}
+      {writeError && <p role="alert" className="collab-error">{writeError}</p>}
+      {projects === null && !readError && <p role="status">{t('正在读取项目…', 'Loading projects…')}</p>}
+      {projects !== null && <>
+        {projects.length > 0 && <div className="collab-project-nav">
+          <label>{t('共享项目', 'Shared project')}
+            <select aria-label={t('共享项目', 'Shared project')} value={project?.id || ''} disabled={busy} onChange={event => { setSelectedId(event.target.value); setCreating(false); setWriteError(''); }}>
+              {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <button type="button" disabled={busy} onClick={() => { setCreating(value => !value); setWriteError(''); }}>{creating ? t('取消', 'Cancel') : t('新建项目', 'New project')}</button>
+        </div>}
+        {creating || !project
+          ? <form className="collab-section collab-fields" onSubmit={createProject}>
+            <h3>{t('新建共享项目', 'Create a shared project')}</h3>
+            <label>{t('项目名称', 'Project name')}<input name="name" maxLength={120} required pattern=".*\S.*" disabled={busy} /></label>
+            <label>{t('项目上下文（可选）', 'Project context (optional)')}<textarea name="context" rows={3} maxLength={16000} disabled={busy}
+              placeholder={t('目标、仓库地址、分支或开发约定', 'Goals, repository URL, branch, or project conventions')} /></label>
+            <button className="collab-primary" disabled={busy}>{t('创建项目', 'Create project')}</button>
+          </form>
+          : <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
+              labels={labels} busy={busy} commit={commit} request={request} revision={revision} />}
+      </>}
+    </div>
+  </dialog>;
+}
+
+function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision }: Devices & {
+  project: CollabProject; busy: boolean; commit: Commit; request: Request; revision: number;
+}) {
+  const [fileIds, setFileIds] = useState<string[]>([]);
+  const [parallel, setParallel] = useState(false);
+  const [contributors, setContributors] = useState<string[]>([]);
+  const lastSubmission = useRef({ signature: '', id: '' });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [selectedWorker, setSelectedWorker] = useState('');
+  const worker = deviceIds.includes(selectedWorker) ? selectedWorker : deviceIds[0] || '';
+  const member = project.members.find(item => item.deviceId === worker);
+  const enabledMembers = project.members.filter(item => item.enabled);
+  const name = (id: string) => environmentDisplayName(id, labels);
+  const tasks = [...project.tasks].sort((a, b) => b.createdAt - a.createdAt);
+
+  async function submitTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const title = String(data.get('title') ?? '').trim();
+    const instructions = String(data.get('instructions') ?? '').trim();
+    if (!title) return;
+    const target = String(data.get('target') ?? '');
+    const dependency = String(data.get('dependency') ?? '');
+    const payload = { projectId: project.id, title, instructions, targetDeviceId: target, fileIds };
+    let updated;
+    if (parallel) {
+      const parts = project.members.filter(member => contributors.includes(member.deviceId)).map(member => ({
+        deviceId: member.deviceId, scope: String(data.get('scope-' + member.deviceId) || '').trim(),
+      }));
+      const workflow = { ...payload, parts, workspaceEdits: data.has('workspaceEdits'), expectedOutput: String(data.get('expectedOutput') || '').trim() };
+      const signature = JSON.stringify(workflow);
+      if (lastSubmission.current.signature !== signature) lastSubmission.current = { signature, id: crypto.randomUUID() };
+      updated = await commit('collab.addWorkflow', { ...workflow, workflowId: lastSubmission.current.id });
+    } else updated = await commit('collab.addTask', { ...payload, dependsOnTaskId: dependency });
+    if (updated) { form.reset(); setFileIds([]); lastSubmission.current.signature = ''; }
+  }
+
+  function toggleMember(item: CollabMember) {
+    return commit('collab.configureMember', { projectId: project.id, deviceId: item.deviceId, workspace: item.workspace, enabled: !item.enabled });
+  }
+
+  return <>
+    <CollaborationTasks tasks={tasks} name={name} busy={busy}
+      onDecision={(taskId, approvalId, decision) => void commit('collab.decideApproval', { projectId: project.id, taskId, approvalId, decision })}
+      onRetry={taskId => void commit('collab.retryTask', { projectId: project.id, taskId })} />
+    {project.context && <details className="collab-section collab-context"><summary>{t('项目上下文', 'Project context')}</summary><pre>{project.context}</pre></details>}
+    <section className="collab-section">
+      <h3>{t('执行设备', 'Workers')}</h3>
+      {project.members.length > 0 && <ul className="collab-members">{project.members.map(item =>
+        <li key={item.deviceId}><div>
+          <strong>{name(item.deviceId)}</strong>
+          <span className="collab-meta">{onlineIds.includes(item.deviceId) ? t('在线', 'Online') : t('离线', 'Offline')} · {item.enabled ? t('自动领取', 'Auto-claim on') : t('已暂停', 'Paused')}</span>
+          <code>{item.workspace}</code>
+        </div><button type="button" disabled={busy} onClick={() => void toggleMember(item)}>
+          {item.enabled ? t('暂停领取', 'Pause') : t('恢复领取', 'Resume')}</button></li>)}</ul>}
+      <details className="collab-settings" open={!project.members.length || undefined} key={project.members.length ? 'members' : 'empty'}>
+        <summary>{t('配置执行设备', 'Configure a worker')}</summary>
+        {worker ? <>
+          <p className="collab-help">{t('选择已配对的连接器，填写该设备上项目的绝对路径。连接器需在本机通过 BRIDGE_COLLAB_ROOTS 或 collaborationRoots 允许该目录。', 'Choose a paired connector and enter its local project path. Allow this directory in BRIDGE_COLLAB_ROOTS or collaborationRoots on the worker.')}</p>
+          <label>{t('设备', 'Device')}<select aria-label={t('设备', 'Device')} value={worker} disabled={busy} onChange={event => setSelectedWorker(event.target.value)}>
+            {deviceIds.map(id => <option key={id} value={id}>{name(id)} · {onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline')}</option>)}
+          </select></label>
+          <form className="collab-fields" key={JSON.stringify([worker, member?.workspace, member?.enabled])}
+            onSubmit={async event => { event.preventDefault(); const data = new FormData(event.currentTarget);
+              const workspace = String(data.get('workspace') ?? '').trim();
+              if (workspace) await commit('collab.configureMember', { projectId: project.id, deviceId: worker, workspace, enabled: data.has('enabled') });
+            }}>
+            <label>{t('设备上的工作目录', 'Workspace on this device')}<input name="workspace" required pattern=".*\S.*" maxLength={4096}
+              defaultValue={member?.workspace ?? ''} disabled={busy} placeholder={t('本机绝对路径', 'Absolute path on the worker')} /></label>
+            <label className="collab-check"><input type="checkbox" name="enabled" defaultChecked={member?.enabled ?? true} disabled={busy} />
+              {t('空闲时自动领取下一项任务', 'Claim the next task when idle')}</label>
+            <button disabled={busy}>{t('保存设备设置', 'Save worker settings')}</button>
+          </form>
+        </> : <p className="collab-help">{t('先将执行设备的连接器配对到此中继。', 'Pair a worker connector with this relay to get started.')}</p>}
+      </details>
+    </section>
+    <section className="collab-section">
+      <h3>{t('新任务', 'New task')}</h3>
+      <label className="collab-check"><input type="checkbox" checked={parallel} disabled={busy}
+        onChange={event => { setParallel(event.target.checked); setContributors(enabledMembers.slice(0, 2).map(member => member.deviceId)); }} />
+        {t('多 Agent 并行开发', 'Parallel development with multiple agents')}</label>
+      <form className="collab-fields" onSubmit={submitTask}>
+        <label>{t('标题', 'Title')}<input name="title" required pattern=".*\S.*" maxLength={160} disabled={busy} /></label>
+        <label>{t('任务说明（可选）', 'Instructions (optional)')}<textarea name="instructions" rows={3} maxLength={16000} disabled={busy}
+          placeholder={t('让 Agent 完成什么？如何验证结果？', 'What should the agent do, and how can it verify the result?')} /></label>
+        {parallel && <>
+          <p className="collab-help">{t('选择 2 至 8 个连接器，为每项分工写明负责的文件或模块。全部完成后，集成 Agent 会收到每份结果和可用补丁。', 'Select 2–8 workers and assign files or modules to each. The integrator receives their results and available patches after all contributors finish.')}</p>
+          {project.members.map(member => <div key={member.deviceId}>
+            <label className="collab-check"><input type="checkbox" checked={contributors.includes(member.deviceId)}
+              disabled={busy || (!contributors.includes(member.deviceId) && contributors.length >= 8)}
+              onChange={event => setContributors(event.target.checked ? [...contributors, member.deviceId] : contributors.filter(id => id !== member.deviceId))} />{name(member.deviceId)}</label>
+            {contributors.includes(member.deviceId) && <label>{t('负责范围', 'Assigned work')}<textarea required name={'scope-' + member.deviceId} maxLength={2048} rows={2} /></label>}
+          </div>)}
+          <label>{t('共同验收标准', 'Acceptance criteria')}<textarea required name="expectedOutput" maxLength={2048} rows={2} /></label>
+          <label className="collab-check"><input type="checkbox" name="workspaceEdits" disabled={busy} />
+            {t('允许这些 Agent 在项目沙盒内自动编辑（仍需人工批准的操作会暂停本次执行）', 'Allow agent edits in the project sandbox. Actions requiring human approval stop the run.')}</label>
+        </>}
+        <label>{parallel ? t('负责集成和验证', 'Integrate and verify') : t('分配给', 'Assign to')}<select key={String(parallel)} name="target" disabled={busy} required={parallel} defaultValue={parallel ? project.members[0]?.deviceId : ''}>
+          {!parallel && <option value="">{t('下一个空闲的参与设备', 'Next available worker')}</option>}
+          {project.members.map(item => <option key={item.deviceId} value={item.deviceId}>
+            {name(item.deviceId)} · {onlineIds.includes(item.deviceId) ? t('在线', 'Online') : t('离线', 'Offline')}{!item.enabled && t(' · 已暂停', ' · Paused')}
+          </option>)}
+        </select></label>
+        {!parallel && tasks.length > 0 && <label>{t('等待任务', 'Wait for task')}<select aria-label={t('等待任务', 'Wait for task')} name="dependency" defaultValue="" disabled={busy}>
+          <option value="">{t('无前置任务', 'No prerequisite')}</option>
+          {tasks.map(task => <option key={task.id} value={task.id}>{task.title} · {statusLabels[task.status]}</option>)}
+        </select></label>}
+        <CollaborationFiles key={project.id} projectId={project.id} request={request} revision={revision}
+          selected={fileIds} onSelect={setFileIds} language={t('zh-CN', 'en')} />
+        {!enabledMembers.length && <p className="collab-help">{t('任务可以先排队。启用设备的自动领取后即可开始执行。', 'You can queue tasks now. Enable auto-claim on a worker to start execution.')}</p>}
+        <button className="collab-primary" disabled={busy || (parallel && project.members.filter(item => contributors.includes(item.deviceId)).length < 2)}>
+          {parallel ? t('启动并行开发与集成', 'Queue contributors and integration') : t('加入任务队列', 'Queue task')}</button>
+      </form>
+    </section>
+    <div className="collab-delete">
+      {confirmDelete ? <>
+        <p>{t(`删除“${project.name}”将永久清除该项目的 ${tasks.length} 项任务、执行结果、共享文件和设备配置。`,
+          `Deleting “${project.name}” permanently removes its ${tasks.length} tasks, results, shared files, and worker settings.`)}</p>
+        <button type="button" onClick={() => setConfirmDelete(false)}>{t('取消', 'Cancel')}</button>
+        <button type="button" disabled={busy || tasks.some(task => task.status === 'running')}
+          onClick={() => void commit('collab.deleteProject', { projectId: project.id })}>{t('确认删除项目', 'Confirm project deletion')}</button>
+      </> : <button type="button" disabled={busy || tasks.some(task => task.status === 'running')}
+        onClick={() => setConfirmDelete(true)}>{t('删除项目', 'Delete project')}</button>}
+    </div>
+  </>;
+}

@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.7.0`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
+AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.8.0`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
 
-[安卓版配置、新功能与构建说明（`AIAnywhere-0.7.0.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
+[安卓版配置、新功能与构建说明（`AIAnywhere-0.8.0.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](docs/release-0.4.5.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
 
@@ -17,11 +17,34 @@ AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项�
   <img src="docs/assets/readme-hero.png" alt="AI Anywhere 可以通过手机浏览器或 Android 客户端跟进 Codex 与 Antigravity 任务、预览源文件并继续本地会话" width="100%">
 </p>
 
-AI Anywhere 是一个面向单用户、自托管场景的多 Agent（Codex 与 Antigravity `agy acp`）Web 与 Android 桥接工具。你可以在手机上跟进任务、继续
+AI Anywhere 是一个自托管的多 Agent 开发平台。已配对的设备可以在网页协作工作台上共享任务，把开发和审查分给不同机器上的 Codex 或 Antigravity。你也可以在手机上跟进任务、继续
 会话、发送图片、预览回复中链接的源文件并取回生成文件，同时不需要把个人电脑暴露到公网。Agent 运行时与
 项目文件留在当前选择的执行节点上，由你控制的小型转发服务提供远程会合点。
 
-AI Anywhere 专注个人使用场景，会话保存在执行节点上；不提供多用户托管、通用远程 Shell 或自动会话 fork。
+每个中继服务一个受信任的开发团队。团队成员可以使用获批的执行设备、访问这些设备的会话和工作台项目。直接聊天历史保存在执行节点上。
+
+### 账号登录与多设备
+
+新建中继时，`scripts/relay.sh setup` 会启用团队账号。已有部署可在中继环境中设置 `BRIDGE_REQUIRE_ACCOUNT=1` 后重启。在已配对的控制端创建首个管理员用户名和密码，然后由管理员创建成员。每台新浏览器或手机先通过设备配对，再用自己的团队账号登录。密码至少 12 个字符。使用 HTTPS/WSS 对外提供服务。
+
+登录与已批准的设备密钥绑定。管理员可以查看成员和设备、禁用成员或撤销遗失设备。退出登录后当前设备需重新输入密码，撤销设备后还需重新配对。团队账号用于访问 AI Anywhere；Codex 和 Antigravity 的模型账号分别由执行节点管理。
+
+### 多个 Agent 一起改
+
+在协作工作台为项目启用至少两个连接器，然后在「新任务」勾选「多 Agent 并行开发」。填写共同目标、每个 Agent 负责的文件或模块、共同验收标准，并指定负责集成的设备。平台会一次创建所有分工和集成任务。各 Agent 可以同时修改各自的检出目录；集成 Agent 等全部前置任务完成，再收到每项结果及可用补丁，在自己的工作区合并并验证。不同设备使用同一仓库基线时，在项目说明写明提交号。需要跨设备传递超过自动补丁大小的改动时，通过共享文件或 Git 分支交接。
+
+需要自动改文件时，勾选允许 Agent 在项目沙盒内编辑。执行节点请求审批时，可以在任务卡查看具体操作，选择「允许一次」或「拒绝」。决定只发给提出请求的执行节点，随后继续原来的任务。
+
+任务的验收标准和上下文借鉴 [CrewAI Tasks](https://docs.crewai.com/en/concepts/tasks)，开发者与审查者的分工参考 [AutoGen 的团队示例](https://github.com/microsoft/autogen/blob/main/python/samples/agentchat_chainlit/README.md)。
+
+### 用两台设备接力开发
+
+1. 在两台机器上分别启动并批准连接器。Windows 在各自的 `connector.json` 里设置 `"collaborationRoots": ["D:\\work\\my-project"]`，Linux 使用 `BRIDGE_COLLAB_ROOTS=/srv/work/my-project`。填写真实存在且在连接器 `allowedRoots` 中的项目目录，然后重启连接器。每台设备可以使用不同路径。
+2. 在已配对浏览器登录并打开「协作工作台」，创建项目，写下共同目标。在项目中为参与设备填写本地目录并开启「空闲时自动领取下一项任务」。
+3. 创建「实现功能」，指定 Codex。再创建「审查改动」，指定 Antigravity，并在「等待任务」选择「实现功能」。第二项会在第一项完成后自动领取并收到前置结果。独立任务可以并行，未指定设备的任务由符合条件的空闲节点领取。
+4. 在项目里上传要共用的 UTF-8 源文件、说明或补丁，创建任务时勾选需要的文件。每个文件最多 32 KiB，每项任务最多附加 64 KiB。源码库由各设备自行检出；任务会传递结果和运行时可提供的小补丁。需要跨设备检出同一版本时，在项目说明里记录仓库、分支和提交。
+
+项目说明、设备工作目录、任务、结果及显式上传的文件会保存在自托管中继上。普通聊天和文件预览继续使用设备间的加密通道。点开任务可以查看执行节点、状态和结果。执行中断后，先检查原设备的改动，再点「已检查，重新排队」。
 
 > [!IMPORTANT]
 > 这是一个非官方社区项目，与 OpenAI 无隶属关系，也未得到 OpenAI 的认可或背书。
@@ -39,7 +62,7 @@ AI Anywhere 专注个人使用场景，会话保存在执行节点上；不提�
 
 账号管理需要使用本仓库的连接器，以及支持账号和设备码接口的 Codex 版本。
 
-`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.7.0.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次安装需单独扫码配对一次。
+`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.8.0.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次安装需单独扫码配对一次。
 
 ## 功能与亮点
 
@@ -103,9 +126,7 @@ Windows 连接器 ── 主动出站 WSS ───────┘       └─�
       └── Codex Desktop / app-server 与本机项目               └── Codex CLI app-server 与 ECS 工作区
 ```
 
-每个连接器都有稳定的路由，并主动连接转发服务。浏览器只向当前选择的路由建立经过身份验证的端到端
-加密通道；应用请求、响应、事件、预览和文件分块都留在该通道内。转发服务只负责设备鉴权和密文路由，
-不保存会话数据库。
+每个连接器都有稳定的路由，并主动连接转发服务。直接聊天时，浏览器向选中的连接器建立端到端加密通道，在其中传输消息、预览和文件分块。协作工作台使用已认证的中继连接，由中继保存共享项目并协调队列。
 
 每个连接器都会启动自己的 Codex app-server。Windows 连接器使用 `desktop` 模式：已有 Desktop 会话
 保留桌面所有权，订阅有界实时运行状态，历史仍按页自适应轮询。Linux/ECS 连接器使用 `headless` 模式，由 app-server 管理新建

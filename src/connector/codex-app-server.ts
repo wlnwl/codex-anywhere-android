@@ -66,6 +66,10 @@ const PACKAGE_VERSION = String((JSON.parse(
 ) as { version?: unknown }).version || '0.0.0');
 
 type JsonObject = Record<string, any>;
+function isUnloadedThread(error: unknown, id: string) {
+  const message = error instanceof Error ? error.message : String(error);
+  return message === 'thread not loaded' || message === `thread not loaded: ${id}`;
+}
 type CodexAppServerOptions = {
   releaseRuntimeAfterTurn?: boolean;
   bin?: string;
@@ -388,10 +392,22 @@ export class CodexAppServer extends EventEmitter {
       if (typeof id === 'string' && id.length > 0 && id.length <= 1024) ids.add(id);
     }
     const path = this.sessionMetadata.get(String(threadId || '').trim())?.path;
-    const questionReplies = ids.size && path
+    const questionReplies = ids.size && path && !path.endsWith('.zst')
       ? await readRolloutQuestionReplies(path, ids).catch(() => [])
       : [];
     return { ...page, questionReplies };
+  }
+
+  private async locateHistory(threadId: string) {
+    const { thread } = await this.rpcRaw('thread/read', { threadId, includeTurns: false });
+    if (thread?.id !== threadId) throw new Error('session_delivery_mismatch');
+    const metadata: SessionMetadata = {
+      cwd: resolveAllowedWorkspace(this.allowedRoots, thread.cwd),
+      path: thread.path || this.sessionMetadata.get(threadId)?.path || '',
+      canAcceptDirectInput: thread.canAcceptDirectInput !== false,
+    };
+    this.sessionMetadata.set(threadId, metadata);
+    return metadata;
   }
 
   async readSessionTurns(threadId: unknown, options: { mode?: string; limit?: unknown; cursor?: unknown } = {}) {
@@ -410,17 +426,23 @@ export class CodexAppServer extends EventEmitter {
       await this.listSessions();
       metadata = this.sessionMetadata.get(resolvedThreadId);
     }
-    if (!cursor && mode === 'live' && metadata?.path) {
-      return this.readSessionTail(resolvedThreadId, metadata.path);
+    if (!cursor && mode === 'live' && metadata?.path && !metadata.path.endsWith('.zst')) {
+      try {
+        return await this.readSessionTail(resolvedThreadId, metadata.path);
+      } catch (error) {
+        // Codex can compress a rollout while its index still names the original JSONL.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
     }
     if (cursor.startsWith('rollout:v1:')) {
-      if (!metadata?.path) throw new Error('session_history_unavailable');
+      if (!metadata?.path) metadata = await this.locateHistory(resolvedThreadId);
+      if (!metadata.path || metadata.path.endsWith('.zst')) throw new Error('session_history_unavailable');
       return this.readSessionTail(resolvedThreadId, metadata.path, { paged: true, cursor });
     }
-    if (!cursor && await this.isLargeSession(resolvedThreadId)) {
+    if (!cursor && !metadata?.path?.endsWith('.zst') && await this.isLargeSession(resolvedThreadId)) {
       return this.readSessionTail(resolvedThreadId, metadata?.path, { paged: true });
     }
-    const imageReferences = mode === 'conversation' && metadata?.path
+    const imageReferences = mode === 'conversation' && metadata?.path && !metadata.path.endsWith('.zst')
       ? readRolloutGeneratedImages(metadata.path).catch(() => []) : Promise.resolve([]);
     try {
       const result = await this.rpcRaw('thread/turns/list', {
@@ -430,7 +452,7 @@ export class CodexAppServer extends EventEmitter {
         itemsView: mode === 'live' ? 'full' : 'summary',
         ...(cursor ? { cursor } : {}),
       });
-      const contextUsage = !cursor && metadata?.path
+      const contextUsage = !cursor && metadata?.path && !metadata.path.endsWith('.zst')
         ? await readRolloutContextUsage(metadata.path).catch(() => undefined)
         : undefined;
       const rawTurns = Array.isArray(result?.data) ? result.data : [];
@@ -457,9 +479,27 @@ export class CodexAppServer extends EventEmitter {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!cursor && metadata?.path && /RPC timeout: thread\/turns\/list/i.test(message)) {
-        return this.readSessionTail(resolvedThreadId, metadata.path, { paged: true });
+      if (cursor) throw error; // Native cursors and rollout offsets are not interchangeable.
+      const unloaded = isUnloadedThread(error, resolvedThreadId);
+      if (!unloaded && !/RPC timeout: thread\/turns\/list/i.test(message)) throw error;
+      let missing = false;
+      if (unloaded) {
+        try {
+          metadata = await this.locateHistory(resolvedThreadId);
+        } catch (lookupError) {
+          if (!isUnloadedThread(lookupError, resolvedThreadId)) throw lookupError;
+          missing = true;
+        }
       }
+      if (metadata?.path && !metadata.path.endsWith('.zst')) {
+        resolveAllowedWorkspace(this.allowedRoots, metadata.cwd);
+        try {
+          return await this.readSessionTail(resolvedThreadId, metadata.path, { paged: true });
+        } catch (fileError) {
+          if ((fileError as NodeJS.ErrnoException).code !== 'ENOENT') throw fileError;
+        }
+      }
+      if (missing) throw new Error('session_history_not_found');
       throw error;
     }
   }
@@ -1422,6 +1462,7 @@ export class CodexAppServer extends EventEmitter {
     if (method === 'error' || method.includes('error')) {
       emit('turn.error', {
         error: publicError(String(params.message || params.error?.message || 'Codex error')).slice(0, SUMMARY_LIMIT),
+        willRetry: params.willRetry === true,
       });
     }
   }
@@ -1501,7 +1542,7 @@ export class CodexAppServer extends EventEmitter {
     this.pending.clear();
     this.approvals.clear();
     for (const active of this.activeTurns.values()) {
-      this.emitTurn('turn.error', { error: publicError(error) }, active);
+      this.emitTurn('turn.error', { error: publicError(error), terminal: true }, active);
     }
     this.activeTurns.clear();
   }

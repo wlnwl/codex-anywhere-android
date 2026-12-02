@@ -93,6 +93,8 @@ export type BridgeMessage = {
   data?: unknown;
   devices?: string[];
   environments?: Array<{ id: string; label: string; online: boolean }>;
+  collaboration?: boolean;
+  teamAuth?: import('./team-account').TeamAuth;
   event?: string;
   payload?: Record<string, unknown>;
 };

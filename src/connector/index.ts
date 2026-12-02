@@ -3,6 +3,7 @@ import { BrowserSessionBroker } from '../browser-control/session-broker.js';
 import { startBrowserEndpoint } from '../browser-control/local-endpoint.js';
 import { AntigravityAcpServer, antigravitySessionStorePath } from './antigravity-acp.js';
 import { CodexAppServer } from './codex-app-server.js';
+import { CollaborationWorker } from './collaboration-worker.js';
 import { CodexDesktopClient } from './codex-desktop.js';
 import { readImageAttachment, saveImageAttachment, resolveNativeImageAttachment } from './attachments.js';
 import { desktopSummary } from './desktop-controls.js';
@@ -46,6 +47,7 @@ const {
   antigravityAppDataDir,
   stateDir,
   allowedRoots,
+  collaborationRoots,
   networkAccess,
   allowFullAccess,
   allowAnyFileDownload,
@@ -61,6 +63,9 @@ const deviceIdentity = loadOrCreateConnectorDeviceIdentity(
     ? { filePath: join(stateDir, `connector-${deviceId}-identity.json`) }
     : {},
 );
+// Agent and shell subprocesses have no use for the connector's signing credentials.
+delete process.env.BRIDGE_CONNECTOR_TOKEN;
+delete process.env.BRIDGE_DEVICE_PRIVATE_KEY;
 const lockName = agent === 'antigravity'
   ? `AIAnywhereConnector-${process.env.USERNAME || 'current-user'}-antigravity-${deviceId}`
   : undefined;
@@ -185,6 +190,8 @@ let socket: WebSocket | undefined;
 let reconnectAttempt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let stopped = false;
+let collaboration: CollaborationWorker | undefined;
+let collaborationRun: Promise<void> | undefined;
 codex.on('turn-event', (message) => {
   const frame = { type: 'event', ...message };
   secureChannels.sendEvent(frame);
@@ -256,12 +263,33 @@ function connect() {
     }
     if (message.type === 'auth.ok') {
       reconnectAttempt = 0;
+      if (message.collaboration === true && collaborationRoots.length && !collaboration) {
+        const worker = new CollaborationWorker({
+          allowedRoots, collaborationRoots,
+          isBusy: () => codex.activeTurns.size > 0,
+          send: frame => safeSend(current, frame),
+          createRuntime: cwd => agent === 'antigravity'
+            ? new AntigravityAcpServer({
+              bin: antigravityBin, appDataDir: antigravityAppDataDir, runtimeCwd: cwd,
+              allowedRoots: [cwd], sandbox: true,
+            })
+            : new CodexAppServer({ bin: codexBin, runtimeCwd: cwd, allowedRoots: [cwd] }),
+        });
+        collaboration = worker;
+        // Finish releasing a disconnected worker before polling with its replacement.
+        collaborationRun = Promise.resolve(collaborationRun).then(() => worker.run()).catch(() => {
+          if (!stopped && current.readyState === WebSocket.OPEN) current.close(1011, 'collaboration relay unavailable');
+        });
+      }
       return;
     }
+    if (message.type === 'relay.response') { collaboration?.accept(message); return; }
     if (await secureChannels.handle(message)) return;
   });
   current.on('close', (code, reason) => {
     if (socket !== current) return;
+    collaboration?.close();
+    collaboration = undefined;
     if (code === 4409) console.error(`Connector route rejected (${deviceId}): ${reason.toString()}. Use a unique device ID and approve its registration.`);
     socket = undefined;
     scheduleReconnect();
@@ -286,6 +314,8 @@ function scheduleReconnect() {
 async function shutdown() {
   stopped = true;
   if (reconnectTimer) clearTimeout(reconnectTimer);
+  collaboration?.close();
+  await collaborationRun;
   await browserEndpoint?.close();
   await phoneShellEndpoint?.close();
   desktopNotifications?.clear();

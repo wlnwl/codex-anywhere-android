@@ -114,6 +114,8 @@ import {
   environmentOnlineLabel,
   environmentShortName,
   loadEnvironmentValue,
+  LAST_THREAD_KEY,
+  missingHistorySelection,
   loadKnownEnvironmentIds,
   loadSelectedEnvironmentId,
   mergeKnownEnvironmentIds,
@@ -179,7 +181,6 @@ const CLIENT_STALE_AFTER_MS = 55_000;
 const SESSION_STATUS_REFRESH_MS = 6_000;
 const INITIAL_BOOTSTRAP_TIMEOUT_MS = 10_000;
 const SESSION_ATTENTION_KEY = 'bridge.sessionAttention.v1';
-const LAST_THREAD_KEY = 'bridge.lastThreadId';
 const NEW_SESSION_CWD_KEY = 'bridge.newSessionCwd';
 const NEW_TURN_KEY = '__new_turn__';
 const PairingDialog = lazy(() => import('./pairing-dialog').then((module) => ({
@@ -187,6 +188,9 @@ const PairingDialog = lazy(() => import('./pairing-dialog').then((module) => ({
 })));
 const AccountDialog = lazy(() => import('./account-dialog').then(({ AccountDialog }) => ({ default: AccountDialog })));
 const DotDialog = lazy(() => import('./dot-dialog').then(({ DotDialog }) => ({ default: DotDialog })));
+const CollaborationBoard = lazy(() => import('./collaboration-board'));
+const TeamLogin = lazy(() => import('./team-account').then(({ TeamLogin }) => ({ default: TeamLogin })));
+const TeamSettings = lazy(() => import('./team-account').then(({ TeamSettings }) => ({ default: TeamSettings })));
 
 function loadSessionAttention(environmentId = DEFAULT_ENVIRONMENT_ID): SessionAttentionState {
   try {
@@ -268,6 +272,8 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const [olderHistoryError, setOlderHistoryError] = useState(false);
   const [olderHistoryAutoLoadEnabled, setOlderHistoryAutoLoadEnabled] = useState(false);
   const [initialHistoryLoaded, setInitialHistoryLoaded] = useState(false);
+  const [missingHistory, setMissingHistory] = useState<'restored' | 'selected' | null>(null);
+  const restoredHistoryVersion = useRef<number | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
   const { attachment: pendingAttachment, setAttachment: setPendingAttachment, choose: prepareMessageAttachment, invalidate: invalidateMessageAttachment } = useAttachmentDraft();
@@ -312,6 +318,13 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const [accountEnvironmentId, setAccountEnvironmentId] = useState<string | null>(null);
   const [dotEnvironmentId, setDotEnvironmentId] = useState<string | null>(null);
   const [dotOpen, setDotOpen] = useState(false);
+  const [collaborationOpen, setCollaborationOpen] = useState(false);
+  const [supportsCollaboration, setSupportsCollaboration] = useState(false);
+  const [teamAuth, setTeamAuth] = useState<BridgeMessage['teamAuth']>();
+  const teamAuthRef = useRef<BridgeMessage['teamAuth']>(undefined);
+  const [teamSettingsOpen, setTeamSettingsOpen] = useState(false);
+  const [relayOnline, setRelayOnline] = useState(false);
+  const [collaborationRevision, setCollaborationRevision] = useState(0);
   useEffect(() => {
     if (!authenticated) {
       setDotEnvironmentId(null);
@@ -705,11 +718,18 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   }, [refreshSessions, replayPendingRequests]);
 
   const handleBridgeMessage = useCallback((message: BridgeMessage) => {
+    if (message.type === 'collab.changed') {
+      setCollaborationRevision(revision => revision + 1);
+      return;
+    }
     if (message.type === 'auth.pairing') {
       setStatusText(t('当前设备等待批准', 'This device is waiting for approval'));
       return;
     }
     if (message.type === 'auth.ok') {
+      setRelayOnline(true);
+      setSupportsCollaboration(message.collaboration === true);
+      setCollaborationRevision(revision => revision + 1);
       approvedDeviceRef.current = true;
       markBrowserDeviceApproved();
       pairingCredentialRef.current = null;
@@ -725,8 +745,21 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       } catch { /* blocked store */ }
       socketAuthenticatedRef.current = true;
       reconnectAttemptRef.current = 0;
-      setAuthenticated(true);
       setConnecting(false);
+      const nextTeam = message.teamAuth;
+      if (teamAuthRef.current?.account && teamAuthRef.current.account.id !== nextTeam?.account?.id) {
+        // Discard drafts, cached history and pending requests before switching principals.
+        window.location.reload();
+        return;
+      }
+      teamAuthRef.current = nextTeam;
+      setTeamAuth(nextTeam);
+      if (nextTeam?.required && !nextTeam.account) {
+        setAuthenticated(false);
+        finishInitialBootstrap();
+        return;
+      }
+      setAuthenticated(true);
       const devices = normalizeEnvironmentIds(message.devices);
       onlineEnvironmentIdsRef.current = devices;
       setOnlineEnvironmentIds(devices);
@@ -760,6 +793,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       relayRequestsRef.current!.handle({ ...message, type: 'response' });
       return;
     }
+    if (teamAuthRef.current?.required && !teamAuthRef.current.account) return;
     if (message.type === 'pong') return;
     if (requestManagerRef.current!.handle(message)) return;
     if (message.type === 'presence') {
@@ -1060,6 +1094,10 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     }
     // The detached socket's close callback cannot clean up a replacement.
     // Invalidate its channel and reads before exposing the new connection.
+    if (teamAuthRef.current?.required) {
+      setAuthenticated(false);
+      setRelayOnline(false);
+    }
     secureChannelRef.current?.clear();
     secureChannelRef.current = null;
     connectorOnlineRef.current = false;
@@ -1125,6 +1163,18 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         && ![4003, 4403, 4406, 4407, 4429].includes(event.code);
       socketRef.current = null;
       socketAuthenticatedRef.current = false;
+      setRelayOnline(false);
+      if (teamAuthRef.current?.required) setAuthenticated(false);
+      if (teamAuthRef.current?.account && (event.code === 4403 || event.reason === 'account session expired')) {
+        if (event.code === 4403) clearBrowserDeviceApproval();
+        window.location.reload();
+        return;
+      }
+      if (event.code === 4403) {
+        teamAuthRef.current = undefined;
+        setTeamAuth(undefined);
+      }
+      relayRequestsRef.current!.rejectAll(t('中继连接中断，请重连后核对操作结果。', 'Disconnected from relay. Check your changes after reconnecting.'));
       onlineEnvironmentIdsRef.current = [];
       setOnlineEnvironmentIds([]);
       connectorOnlineRef.current = false;
@@ -1273,6 +1323,10 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       scheduleReconnect(true);
     };
     const handleOffline = () => {
+      if (teamAuthRef.current?.required) {
+        setAuthenticated(false);
+        setRelayOnline(false);
+      }
       setOnline(false);
       setConnecting(false);
       setStatusText(t('等待网络恢复', 'Waiting for network'));
@@ -1334,15 +1388,15 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
 
   const loadHistory = useCallback(async (targetThreadId: string, cursor: string | null, requestVersion: number) => {
     const requestChannel = secureChannelRef.current;
+    const requestEnvironment = environmentIdRef.current;
+    const current = () => selectedRequestRef.current === requestVersion && threadIdRef.current === targetThreadId
+      && secureChannelRef.current === requestChannel && environmentIdRef.current === requestEnvironment;
     if (!cursor) initialHistoryAttemptRef.current = `${requestVersion}:${connectionEpoch}:${resumeEpoch}`;
     setHistoryLoading(true);
     if (cursor) setOlderHistoryError(false);
     try {
       const { page, snapshot, items } = await loadHistoryPage(request, targetThreadId, cursor, HISTORY_PAGE_SIZE);
-      if (selectedRequestRef.current !== requestVersion || threadIdRef.current !== targetThreadId
-        || secureChannelRef.current !== requestChannel) {
-        return;
-      }
+      if (!current()) return;
       if (cursor) {
         if (messageListRef.current && !viewport.following) viewport.capture(messageListRef.current);
         setTimeline((current) => prependHistoryPage(items, current));
@@ -1377,16 +1431,26 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       rememberQuestionReplies(snapshot?.questionReplies);
       setNextCursor(page.nextCursor || null);
       if (cursor) setOlderHistoryError(false);
+      restoredHistoryVersion.current = null;
+      setMissingHistory(null);
       setInitialHistoryLoaded(true);
     } catch (error) {
-      if (selectedRequestRef.current === requestVersion) {
+      if (current()) {
         if (cursor) setOlderHistoryError(true);
-        else reportTimelineError(error);
+        else {
+          const missing = missingHistorySelection(error, restoredHistoryVersion.current === requestVersion, requestEnvironment, targetThreadId);
+          if (missing) {
+            restoredHistoryVersion.current = null;
+            setMissingHistory(missing);
+            setInitialHistoryLoaded(false);
+            finishInitialBootstrap();
+          } else reportTimelineError(error);
+        }
       }
     } finally {
       if (selectedRequestRef.current === requestVersion) setHistoryLoading(false);
     }
-  }, [connectionEpoch, resumeEpoch, rememberQuestionReplies, reportTimelineError, request, updateExecution]);
+  }, [connectionEpoch, resumeEpoch, finishInitialBootstrap, rememberQuestionReplies, reportTimelineError, request, updateExecution]);
 
   useEffect(() => {
     // An initial read can time out while mobile timers are suspended. Re-enter
@@ -1514,19 +1578,25 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     if (authenticated && online) preloadMessageBubble();
   }, [authenticated, online]);
 
-  const selectSession = useCallback((session: Session | null, { closeDrawer = true }: { closeDrawer?: boolean } = {}) => {
+  const selectSession = useCallback((session: Session | null, { closeDrawer = true, restoring = false }: { closeDrawer?: boolean; restoring?: boolean } = {}) => {
     const nextThreadId = session?.id || null;
     if (nextThreadId) {
       updateSessionAttention((current) => markSessionAttentionRead(current, nextThreadId));
     }
     if (nextThreadId && nextThreadId === threadIdRef.current) {
-      if (closeDrawer) setDrawerOpen(false);
-      return;
+      if (!restoring) restoredHistoryVersion.current = null;
+      if (initialHistoryLoaded || historyLoading) {
+        if (closeDrawer) setDrawerOpen(false);
+        return;
+      }
+    } else {
+      setMissingHistory(null);
     }
     cancelFileDownload();
     invalidateMessageAttachment();
     selectedRequestRef.current += 1;
     const requestVersion = selectedRequestRef.current;
+    restoredHistoryVersion.current = restoring ? requestVersion : null;
     setThreadId(nextThreadId);
     threadIdRef.current = nextThreadId;
     setCreatingNewSession(false);
@@ -1560,7 +1630,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       preloadMessageBubble();
       void loadHistory(nextThreadId, null, requestVersion);
     }
-  }, [cancelFileDownload, invalidateMessageAttachment, loadHistory, resetExecutionPresentation, updateSessionAttention]);
+  }, [cancelFileDownload, historyLoading, initialHistoryLoaded, invalidateMessageAttachment, loadHistory, resetExecutionPresentation, updateSessionAttention]);
 
   const selectEnvironment = useCallback((value: string) => {
     const nextEnvironmentId = normalizeEnvironmentId(value);
@@ -1638,6 +1708,9 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     setNewSessionDialogOpen(true);
   }, [connectorStatus?.allowedRoots, connectorStatus?.capabilities.fullAccess, newSessionCwd]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const openCollaboration = useCallback(() => { setDrawerOpen(false); setCollaborationOpen(true); }, []);
+  const requestCollaboration = useCallback(<T,>(action: string, payload: Record<string, unknown>) =>
+    relayRequestsRef.current!.request<T>(action, payload, { timeoutMs: 30_000 }), []);
 
   const archiveSession = useCallback(async () => {
     const target = archiveTarget;
@@ -1726,10 +1799,10 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   }, [deleteTarget, request, selectSession, updateSessionAttention]);
 
   useEffect(() => {
-    if (!authenticated || !online || !connectionEpoch || creatingNewSession || threadId) return;
+    if (!authenticated || !online || !connectionEpoch || creatingNewSession || threadId || threadIdRef.current) return;
     const previousThreadId = loadEnvironmentValue(LAST_THREAD_KEY, environmentIdRef.current);
     if (!previousThreadId) return;
-    selectSession({ id: previousThreadId, title: '' }, { closeDrawer: false });
+    selectSession({ id: previousThreadId, title: '' }, { closeDrawer: false, restoring: true });
   }, [authenticated, connectionEpoch, creatingNewSession, online, selectSession, threadId]);
 
   useEffect(() => {
@@ -1737,8 +1810,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     // threadId. Do not overwrite that selection with the first list entry.
     if (!authenticated || creatingNewSession || threadId || threadIdRef.current || !sessions.length) return;
     const previousThreadId = loadEnvironmentValue(LAST_THREAD_KEY, environmentIdRef.current);
-    const initialSession = sessions.find((session) => session.id === previousThreadId) || sessions[0];
-    selectSession(initialSession, { closeDrawer: false });
+    if (!previousThreadId) selectSession(sessions[0], { closeDrawer: false });
   }, [authenticated, creatingNewSession, selectSession, sessions, threadId]);
 
   useEffect(() => {
@@ -1827,6 +1899,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   }, [closeNewSessionDialog, newSessionCwd, newSessionAttachment, newSessionPrompt, newSessionPermissionMode, online, uploading, connectorStatus?.capabilities.fullAccess, selectSession, setNewSessionAttachment, setPendingAttachment]);
 
   const sendTurn = useCallback(async (questionReplies?: QuestionReply[]) => {
+    if (missingHistory) return;
     // A question response is independent of the message/attachment draft.
     if (questionReplies && (!threadId || threadId !== threadIdRef.current)) return;
     const text = questionReplies ? buildQuestionReply(questionReplies) : prompt.trim();
@@ -2100,7 +2173,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   }, [
     activeSession, addTimeline, connectorStatus, desktopTextFallbackAvailable, executionState, legacyAppServerAvailable, legacyAppServerBusy,
     newSessionCwd, ownedTurnThreadId,
-    pendingAttachment, permissionConfig, prompt, threadId,
+    missingHistory, pendingAttachment, permissionConfig, prompt, threadId,
     loadHistory, refreshSessions, rememberAttachment, rememberImage, reportTimelineError, request, resetExecution, running,
     updateExecution, updateSessionAttention, uploading,
   ]);
@@ -2327,11 +2400,18 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     [executionActive, timeline],
   );
 
-  useSidePanelSession({ environmentId, threadId: authenticated ? threadId : null,
-    title: String(sessions.find((session) => session.id === threadId)?.title || '').slice(0, 160),
+  useSidePanelSession({ environmentId: authenticated ? environmentId : '', threadId: authenticated ? threadId : null,
+    title: authenticated ? String(sessions.find((session) => session.id === threadId)?.title || '').slice(0, 160) : '',
     online: authenticated && online }, authenticated);
 
   if (initialBootstrapPending && !pairingDialogOpen) return <StartupScreen status={statusText} />;
+
+  if (teamAuth?.required && !authenticated && !pairingDialogOpen) {
+    if (teamAuth.account) return <StartupScreen status={statusText} />;
+    return <Suspense fallback={<StartupScreen status={statusText} />}>
+      <TeamLogin configured={teamAuth.configured} request={requestCollaboration} online={relayOnline} />
+    </Suspense>;
+  }
 
   if (!authenticated) {
     return (
@@ -2386,10 +2466,22 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         onSearchChange={setSessionSearch}
         onEnvironmentChange={selectEnvironment}
         onNewSession={beginNewSession}
+        onOpenCollaboration={supportsCollaboration ? openCollaboration : undefined}
+        onOpenTeam={teamAuth?.account ? () => { setTeamSettingsOpen(true); setDrawerOpen(false); } : undefined}
         onClose={closeDrawer}
         onSelect={selectSession}
       />
 
+      {teamSettingsOpen && teamAuth?.account && <Suspense fallback={null}>
+        <TeamSettings account={teamAuth.account} request={requestCollaboration}
+          currentDevice={loadOrCreateBrowserDeviceIdentity().id} onClose={() => setTeamSettingsOpen(false)} />
+      </Suspense>}
+
+      {supportsCollaboration && collaborationOpen && <Suspense fallback={null}>
+        <CollaborationBoard request={requestCollaboration} revision={collaborationRevision} relayOnline={relayOnline}
+          deviceIds={environmentIds} onlineIds={onlineEnvironmentIds} labels={environmentLabels}
+          onClose={() => setCollaborationOpen(false)} />
+      </Suspense>}
       {accountEnvironmentId === environmentId && (
         <Suspense fallback={null}>
           <AccountDialog deviceLabel={environmentDisplayName(environmentId, environmentLabels)}
@@ -2664,7 +2756,18 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         {editTarget && editTarget.environment === environmentId && editTarget.threadId === threadId
           && editTarget.selection === selectedRequestRef.current && <MessageEditDialog
           originalText={editTarget.item.text} onPrepare={prepareMessageEdit} onSubmit={submitMessageEdit} onClose={closeMessageEditor} />}
-        <ConversationTimeline
+        {missingHistory ? <div className="message-list">
+          <section className="session-notice" role="status">
+            <div className="session-notice-copy"><strong>{missingHistory === 'restored'
+              ? t('当前设备找不到上次打开的会话。请选择要继续的会话。', 'The last chat is unavailable on this device. Choose a chat to continue.')
+              : t('当前设备没有这段会话记录。', 'This chat history is unavailable on the selected device.')}</strong></div>
+            <div className="session-notice-actions">
+              <button type="button" onClick={() => setDrawerOpen(true)}>{t('选择会话', 'Choose a chat')}</button>
+              {threadId && <button type="button" disabled={!online || historyLoading}
+                onClick={() => selectSession({ id: threadId, title: '' })}>{t('重新读取', 'Retry loading')}</button>}
+            </div>
+          </section>
+        </div> : <ConversationTimeline
           onEditMessage={openMessageEditor}
           editDisabled={!online || executionActive || uploading || editingMessage}
           messageListRef={messageListRef}
@@ -2694,7 +2797,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
           onReadTurnDiff={readTurnDiff}
           onReadVisualization={readVisualization}
           onReadPreviewImage={readPreviewImage}
-        />
+        />}
         <div className="execution-strip">
           {(deliveryReceipt || (!compactionStartedAt && executionActive)) && (
             <LiveActivityStatus
@@ -2739,7 +2842,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
                 environment: environmentId, cancelPendingApproval: true }) : undefined} />
         )}
 
-        {(threadId || creatingNewSession) && <footer className="composer-wrap">
+        {!missingHistory && (threadId || creatingNewSession) && <footer className="composer-wrap">
           {pendingAttachment && (
             <div className="image-preview">
               {pendingAttachment.kind === 'image' ? <img src={pendingAttachment.previewUrl} alt={t('待发送图片预览', 'Image ready to send')} /> : <span className="attachment-file-icon" aria-hidden="true">▤</span>}

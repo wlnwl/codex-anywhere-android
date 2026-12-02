@@ -767,6 +767,7 @@ export class AntigravityAcpServer extends EventEmitter {
       }
       this.emitTurn('turn.ended', {
         reason: cancelled ? 'cancelled' : 'completed',
+        stopReason,
         status,
         threadId,
         usage: result?.usage,
@@ -1000,6 +1001,9 @@ export class AntigravityAcpServer extends EventEmitter {
       value: acpMode,
     }).catch(() => null);
     if (result) this.ingestSessionConfigResult(sessionId, result);
+    if (this.sandbox && mode === 'ask' && this.sessionConfigState.get(sessionId)?.mode !== acpMode) {
+      throw new Error('antigravity_permission_mode_unavailable');
+    }
   }
 
   private ingestSessionConfigResult(sessionId: string, result: JsonObject) {
@@ -1291,7 +1295,7 @@ export class AntigravityAcpServer extends EventEmitter {
     this.pending.clear();
     this.approvals.clear();
     for (const active of this.activeTurns.values()) {
-      this.emitTurn('turn.error', { error: publicError(error) }, active);
+      this.emitTurn('turn.error', { error: publicError(error), terminal: true }, active);
     }
     this.activeTurns.clear();
   }

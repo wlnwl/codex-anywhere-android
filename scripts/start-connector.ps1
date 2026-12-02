@@ -129,6 +129,14 @@ else {
         $allowedRoots = $projectRoot
     }
 }
+$environmentCollaborationRoots = [Environment]::GetEnvironmentVariable('BRIDGE_COLLAB_ROOTS', 'Process')
+$collaborationRoots = $environmentCollaborationRoots
+if ([string]::IsNullOrWhiteSpace($collaborationRoots)) {
+    $configuredCollaborationRoots = Get-ConfigValue 'collaborationRoots'
+    $collaborationRoots = if ($configuredCollaborationRoots) {
+        [string]::Join([IO.Path]::PathSeparator, [string[]]@($configuredCollaborationRoots))
+    } else { '' }
+}
 $networkAccessFromEnvironment = [Environment]::GetEnvironmentVariable('CODEX_NETWORK_ACCESS', 'Process')
 if (-not [string]::IsNullOrWhiteSpace($networkAccessFromEnvironment)) {
     $networkAccess = if ($networkAccessFromEnvironment -eq '1') { '1' } else { '0' }
@@ -283,6 +291,7 @@ else {
     if ($browserEndpointFile) { $env:BRIDGE_BROWSER_ENDPOINT_FILE = [IO.Path]::GetFullPath($browserEndpointFile) }
     else { Remove-Item Env:BRIDGE_BROWSER_ENDPOINT_FILE -ErrorAction SilentlyContinue }
     $env:CODEX_ALLOWED_ROOTS = $allowedRoots
+    $env:BRIDGE_COLLAB_ROOTS = $collaborationRoots
     $env:CODEX_ALLOW_ANY_FILE_DOWNLOAD = $allowAnyFileDownload
     $env:CODEX_NETWORK_ACCESS = $networkAccess
     $env:CODEX_ALLOW_FULL_ACCESS = $allowFullAccess
@@ -292,6 +301,17 @@ else {
     $startInfo.WorkingDirectory = $projectRoot
     $startInfo.UseShellExecute = $false
     $startInfo.CreateNoWindow = $true
+    foreach ($pair in @{ HTTP_PROXY = 'httpProxy'; HTTPS_PROXY = 'httpsProxy'; NO_PROXY = 'noProxy' }.GetEnumerator()) {
+        $value = [string](Get-ConfigValue $pair.Value)
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            $startInfo.EnvironmentVariables[$pair.Key] = $value.Trim()
+        }
+    }
+    if ((Get-ConfigValue 'preferIpv4') -eq $true) {
+        $startInfo.EnvironmentVariables['NODE_OPTIONS'] = (
+            [string]$startInfo.EnvironmentVariables['NODE_OPTIONS'] + ' --dns-result-order=ipv4first --no-network-family-autoselection'
+        ).Trim()
+    }
     $connectorProcess = [Diagnostics.Process]::Start($startInfo)
     if (-not $connectorProcess) {
         throw 'Connector process could not be started.'
@@ -325,6 +345,7 @@ finally {
     Remove-Item Env:ANTIGRAVITY_APP_DATA_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:BRIDGE_BROWSER_ENDPOINT_FILE -ErrorAction SilentlyContinue
     Remove-Item Env:CODEX_ALLOWED_ROOTS -ErrorAction SilentlyContinue
+    [Environment]::SetEnvironmentVariable('BRIDGE_COLLAB_ROOTS', $environmentCollaborationRoots, 'Process')
     Remove-Item Env:CODEX_ALLOW_ANY_FILE_DOWNLOAD -ErrorAction SilentlyContinue
     Remove-Item Env:CODEX_NETWORK_ACCESS -ErrorAction SilentlyContinue
     Remove-Item Env:CODEX_ALLOW_FULL_ACCESS -ErrorAction SilentlyContinue

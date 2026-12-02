@@ -4278,6 +4278,10 @@ directional-keys`),
   var channelEpoch = 0;
   var authenticated = false;
   var channelAttempts = 0;
+  var teamGate = null;
+  var teamAccount = "";
+  var teamRequestId = "";
+  var teamSequence = 0;
   var devices = [];
   var onlineDevices = /* @__PURE__ */ new Set();
   var inventoryComplete = false;
@@ -4473,6 +4477,9 @@ directional-keys`),
     socket = null;
     previous?.close();
     authenticated = false;
+    teamGate = null;
+    teamAccount = "";
+    teamRequestId = "";
     channelAttempts = 0;
     onlineDevices.clear();
     devices = [];
@@ -4504,12 +4511,23 @@ directional-keys`),
             protocol: message.protocol
           });
         } else if (message.type === "auth.ok") {
-          authenticated = true;
           pairing = null;
           relayRecoveryAllowed = true;
           relayAttempts = 0;
-          emit("authenticated");
+          if (message.teamAuth?.required && !message.teamAuth.account) {
+            authenticated = false;
+            teamGate = message.teamAuth.configured ? "team.login" : "team.bootstrap";
+            emit("teamRequired", { setup: teamGate === "team.bootstrap", connection });
+            return;
+          }
+          authenticated = true;
+          teamAccount = String(message.teamAuth?.account?.username || "");
+          emit("authenticated", { teamAccount });
           updatePresence(message);
+        } else if (message.type === "relay.response" && teamRequestId && message.requestId === teamRequestId) {
+          teamRequestId = "";
+          if (!message.ok) emit("teamError", { message: String(message.error || "team_request_failed") });
+          else if (relayTarget) openRelay(relayTarget, null, true);
         } else if (message.type === "presence" && authenticated) {
           updatePresence(message);
         } else if (authenticated && channel) {
@@ -4557,6 +4575,25 @@ directional-keys`),
     relayRecoveryAllowed = relayRetryPending = false;
     relayAttempts = 0;
     openRelay(target, pairing, false);
+  };
+  globalThis.teamSignIn = (connection, username, password) => {
+    if (connection !== epoch || !teamGate || teamRequestId || socket?.readyState !== WebSocket.OPEN) {
+      emit("teamError", { message: "connection_expired" });
+      return;
+    }
+    teamRequestId = "native-account-" + ++teamSequence;
+    if (!send({ type: "relay.request", requestId: teamRequestId, action: teamGate, payload: { username, password } })) {
+      teamRequestId = "";
+      emit("teamError", { message: "connection_expired" });
+    }
+  };
+  globalThis.teamSignOut = () => {
+    if (!isRelayReady() || !teamAccount || teamRequestId) return;
+    teamRequestId = "native-account-" + ++teamSequence;
+    if (!send({ type: "relay.request", requestId: teamRequestId, action: "team.logout", payload: {} })) {
+      teamRequestId = "";
+      emit("teamError", { message: "connection_expired" });
+    }
   };
   globalThis.setForeground = (active) => {
     foreground = active === true;

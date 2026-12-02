@@ -1,6 +1,7 @@
 import { t } from './i18n';
 
 export const DEFAULT_ENVIRONMENT_ID = 'personal-pc';
+export const LAST_THREAD_KEY = 'bridge.lastThreadId';
 
 const SELECTED_ENVIRONMENT_KEY = 'bridge.selectedEnvironment.v1';
 const KNOWN_ENVIRONMENTS_KEY = 'bridge.knownEnvironments.v1';
@@ -118,4 +119,16 @@ export function storeEnvironmentValue(
   storage: StorageWriter = localStorage,
 ) {
   try { storage.setItem(environmentStorageKey(base, environmentId), value); } catch { /* keep in memory */ }
+}
+
+export function missingHistorySelection(
+  error: unknown, restoring: boolean, environment: string, threadId: string, storage: StorageWriter = localStorage,
+): 'restored' | 'selected' | null {
+  if (!(error instanceof Error) || error.message !== 'session_history_not_found') return null;
+  if (!restoring) return 'selected';
+  // Another tab may already have saved a different chat on this device.
+  if (loadEnvironmentValue(LAST_THREAD_KEY, environment, storage) === threadId) {
+    storeEnvironmentValue(LAST_THREAD_KEY, environment, '', storage);
+  }
+  return 'restored';
 }

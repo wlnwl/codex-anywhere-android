@@ -112,6 +112,45 @@ test('connector restart clears stale keys, recovers the selected route and never
   assert.equal(inventory.selectedDeviceId,'pc');assert.equal(inventory.selectedOnline,true);
 });
 
+test('paired phone gates device routes until password login, reconnects and can log out',()=>{
+  const h=harness();
+  h.context.connect('https://relay.invalid/','');
+  const ws=h.sockets.at(-1);
+  ws.server({type:'auth.ok',teamAuth:{required:true,configured:true,account:null},...h.devices()});
+  const prompt=h.events.find(e=>e.type==='teamRequired');
+  assert.equal(prompt.setup,false);
+  h.context.selectDevice('pc');
+  assert.equal(h.channels.length,0);
+  h.context.teamSignIn(prompt.connection,'morgan','example-only password');
+  const login=ws.frames.at(-1);
+  assert.equal(login.action,'team.login');
+  ws.server({type:'relay.response',requestId:login.requestId,ok:false,error:'invalid_credentials'});
+  assert.equal(h.events.at(-1).type,'teamError');
+  h.context.teamSignIn(prompt.connection,'morgan','sample replacement password');
+  ws.server({type:'relay.response',requestId:ws.frames.at(-1).requestId,ok:true,data:{ok:true}});
+  const resumed=h.sockets.at(-1);
+  assert.notEqual(ws,resumed);
+  resumed.server({type:'auth.ok',teamAuth:{required:true,configured:true,account:{username:'morgan'}},...h.devices()});
+  assert.equal(h.channels.length,1);
+  h.context.teamSignIn(prompt.connection,'morgan','stale password');
+  assert.equal(resumed.frames.some(f=>f.action==='team.login'),false);
+  h.context.teamSignOut();
+  assert.equal(resumed.frames.at(-1).action,'team.logout');
+  assert.equal(JSON.stringify(h.events).includes('example-only password'),false);
+});
+
+test('an empty team offers setup and sends the owner credentials only on user submission',()=>{
+  const h=harness();
+  h.context.connect('https://relay.invalid/','');
+  const ws=h.sockets.at(-1);
+  ws.server({type:'auth.ok',teamAuth:{required:true,configured:false,account:null}});
+  const prompt=h.events.find(e=>e.type==='teamRequired');
+  assert.equal(prompt.setup,true);
+  assert.equal(ws.frames.length,0);
+  h.context.teamSignIn(prompt.connection,'firstowner','setup-only test password');
+  assert.equal(ws.frames.at(-1).action,'team.bootstrap');
+});
+
 test('failed handshakes retry at most three times, even with repeated online presence',()=>{
   const h=harness(),ws=h.connect();h.context.selectDevice('pc');
   h.channels[0].fail();h.advance(500);assert.equal(h.channels.length,2);

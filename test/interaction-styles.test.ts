@@ -26,8 +26,8 @@ test('all hover decoration is limited to devices with a fine hover pointer', () 
 });
 
 test('fast mode and permission selections remain visible independently of hover', () => {
-  assert.match(css, /\.model-fast-button\.active\s*\{[^}]*color: #75a5ff;/);
-  assert.match(css, /\.permission-mode-options > button\.selected\s*\{[^}]*background: #142037;/);
+  assert.match(css, /\.model-fast-button\.active\s*\{[^}]*color: var\(--ca-day-\d+, #75a5ff\);/);
+  assert.match(css, /\.permission-mode-options > button\.selected\s*\{[^}]*background: var\(--ca-day-\d+, #142037\);/);
   assert.match(css, /\.environment-picker-select \.custom-select-trigger:focus-visible\s*\{[^}]*outline: 2px solid/);
 });
 

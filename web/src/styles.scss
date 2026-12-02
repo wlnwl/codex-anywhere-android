@@ -3,6 +3,7 @@
 @use './styles/responsive';
 @use './styles/interaction';
 @use './styles/session-notices';
+@use './styles/collaboration';
 @use './async-question-card.css';
 
 :root {
@@ -171,6 +172,11 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
 
   > div:first-child { min-width: 0; }
   .eyebrow { margin: 0; white-space: nowrap; }
+}
+.sidebar-collab {
+  display: flex; flex: none; align-items: center; gap: 9px; width: 100%; margin: 4px 0 8px; padding: 10px 12px;
+  border: 1px solid appearance.line(#304567); border-radius: 10px;
+  background: appearance.surface(#182841); color: appearance.text(#c8ddff); text-align: left; font-size: 13px; font-weight: 650;
 }
 .icon-button {
   width: 30px;

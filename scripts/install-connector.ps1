@@ -5,6 +5,7 @@ param(
     [string] $DeviceId,
     [string] $DeviceLabel,
     [string[]] $AllowedRoots,
+    [string[]] $CollaborationRoots,
     [switch] $AllowAnyFileDownload,
     [switch] $EnableNetworkAccess,
     [switch] $AllowFullAccess,
@@ -171,9 +172,16 @@ $connectorConfig = [ordered]@{
     deviceId = $effectiveDeviceId
     deviceLabel = $effectiveDeviceLabel.Trim()
     allowedRoots = $resolvedAllowedRoots
+    collaborationRoots = if ($PSBoundParameters.ContainsKey('CollaborationRoots')) {
+        @($CollaborationRoots | ForEach-Object { [IO.Path]::GetFullPath($_) })
+    } else { @(Get-ExistingSetting -Name 'collaborationRoots' -DefaultValue @()) }
     allowAnyFileDownload = $effectiveAllowAnyFileDownload
     networkAccess = $effectiveNetworkAccess
     allowFullAccess = $effectiveAllowFullAccess
+}
+foreach ($name in 'httpProxy', 'httpsProxy', 'noProxy', 'preferIpv4') {
+    $value = Get-ExistingSetting -Name $name -DefaultValue $null
+    if ($null -ne $value) { $connectorConfig[$name] = $value }
 }
 [IO.File]::WriteAllText(
     $configPath,

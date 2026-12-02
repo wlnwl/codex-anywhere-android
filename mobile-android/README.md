@@ -1,4 +1,13 @@
-# AI Anywhere Android 0.7.0
+# AI Anywhere Android 0.8.0
+
+## 安装与团队登录
+
+1. 在 Android 8.0 或更新系统上安装 `AIAnywhere-0.8.0.apk`。已安装 AI Anywhere 0.7.0 的手机可直接覆盖更新，保留本机配对身份。
+2. 首次使用时，点「更多操作 → 连接 → 扫码」，扫描自己的 HTTPS 中继生成的单次配对二维码。已有配对的手机可跳过扫码，直接连接。
+3. 若中继启用了团队认证，首次设置由已配对的控制端创建管理员。已有团队时，在登录框核对中继地址后，输入管理员提供的用户名与密码。手机只在当前登录请求中使用密码，下次连接使用本机已绑定的设备密钥。
+4. 在第二台手机上用新的配对码重复上述步骤，再登录同一个团队账号。管理员可在网页的团队设置中管理成员、禁用账号及撤销设备。
+
+登录后从「更多操作」打开「团队工作台」或退出当前团队账号。工作台在系统浏览器中打开，浏览器与 App 各自完成配对和登录。原生 App 可继续在多台已批准的 Codex 和 Antigravity 执行设备之间切换。
 
 面向自托管 AI Anywhere 中继的原生 Android 客户端（独立包名 `local.ai.anywhere`，应用名称 **AI Anywhere**，可与旧版 `Codex Anywhere` 并存安装），同步支持 **Codex** 与 **Antigravity (`agy acp`)** 连接器节点。原生 Java 界面负责设备选择、会话列表与新建会话、文字记录、交互式权限审批、草稿、请求状态和权限选择；本地打包的 JavaScript 模块负责设备认证、WebSocket 和端到端加密。不可见的 WebView 仅加载固定的本地协议资源，不加载远程聊天页面。
 
@@ -72,7 +81,7 @@ node scripts/phone-shell.mjs --root -- 'id -u'
 
 Windows 上运行 `powershell -ExecutionPolicy Bypass -File build.ps1`。依赖 JDK 21、Android SDK platform/build-tools 35、libs/zxing-core-3.5.3.jar。修改协议模块后须先通过 esbuild 打包 engine/protocol.ts 至 assets/protocol.js。
 
-产物为 `out/AIAnywhere-0.7.0.apk`。本地开发签名位于 `out/development.jks`，须保留以便后续 `local.ai.anywhere` 覆盖更新，不要发布该密钥。
+产物为 `out/AIAnywhere-0.8.0.apk`。本地开发签名位于 `out/development.jks`，须保留以便后续 `local.ai.anywhere` 覆盖更新，不要发布该密钥。
 
 历史消息加载和前台自动同步曾在小米 13 / Android 16 验证。消息发送状态、历史解析和连接恢复有独立测试。
 

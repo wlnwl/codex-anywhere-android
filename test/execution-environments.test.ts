@@ -13,6 +13,8 @@ import {
   environmentShortName,
   environmentStorageKey,
   loadEnvironmentValue,
+  LAST_THREAD_KEY,
+  missingHistorySelection,
   loadKnownEnvironmentIds,
   loadSelectedEnvironmentId,
   mergeKnownEnvironmentIds,
@@ -28,6 +30,22 @@ class MemoryStorage {
   getItem(key: string) { return this.values.get(key) ?? null; }
   setItem(key: string, value: string) { this.values.set(key, value); }
 }
+
+test('only a confirmed missing restored chat clears its matching device-scoped selection', () => {
+  const storage = new MemoryStorage();
+  const missing = new Error('session_history_not_found');
+  storeEnvironmentValue(LAST_THREAD_KEY, 'pc', 'old', storage);
+  storeEnvironmentValue(LAST_THREAD_KEY, 'laptop', 'old', storage);
+  assert.equal(missingHistorySelection(new Error('thread not loaded'), true, 'pc', 'old', storage), null);
+  assert.equal(missingHistorySelection(missing, false, 'pc', 'old', storage), 'selected');
+  assert.equal(loadEnvironmentValue(LAST_THREAD_KEY, 'pc', storage), 'old');
+  assert.equal(missingHistorySelection(missing, true, 'pc', 'old', storage), 'restored');
+  assert.equal(loadEnvironmentValue(LAST_THREAD_KEY, 'pc', storage), '');
+  assert.equal(loadEnvironmentValue(LAST_THREAD_KEY, 'laptop', storage), 'old');
+  storeEnvironmentValue(LAST_THREAD_KEY, 'pc', 'newly-selected-in-another-tab', storage);
+  missingHistorySelection(missing, true, 'pc', 'old', storage);
+  assert.equal(loadEnvironmentValue(LAST_THREAD_KEY, 'pc', storage), 'newly-selected-in-another-tab');
+});
 
 test('two environments have direct controls with stable positions and an accessible offline choice', () => {
   const { document } = parseHTML(renderToStaticMarkup(createElement(EnvironmentSwitcher, {

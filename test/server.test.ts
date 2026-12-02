@@ -22,6 +22,83 @@ const TOKEN = 'test-token-that-is-longer-than-32-characters';
 const CONNECTOR_TOKEN = 'connector-token-that-is-longer-than-32-characters';
 const nextJson = (socket) => once(socket, 'message').then(([data]) => JSON.parse(data.toString()));
 
+test('required team login gates inventory, direct routes and team administration across device sessions', {timeout: 20000}, async t => {
+  const relay = createBridgeServer({ connectorToken: TOKEN, requireAccount: true });
+  t.after(() => relay.close());
+  const address = await relay.listen(0, '127.0.0.1');
+  const url = 'ws://127.0.0.1:' + address.port + '/ws';
+  const pair = (identity = createDeviceIdentity()) =>
+    authenticateSocket({ url, role: 'client', registry: relay.deviceRegistry, identity });
+  const connector = await authenticateSocket({ url, role: 'connector', registry: relay.deviceRegistry, deviceId: 'workstation', token: TOKEN });
+  let seq = 0;
+  function waitMessage(socket: WebSocket, predicate: (frame: any) => boolean) {
+    return new Promise<any>(resolve => {
+      function receive(message: Buffer) {
+        const frame = JSON.parse(message.toString());
+        if (predicate(frame)) { socket.off('message', receive); resolve(frame); }
+      }
+      socket.on('message', receive);
+    });
+  }
+  function req(socket: WebSocket, action: string, payload = {}) {
+    const requestId = String(++seq);
+    const result = waitMessage(socket, f => f.type === 'relay.response' && f.requestId === requestId);
+    socket.send(JSON.stringify({type:'relay.request', requestId, action, payload}));
+    return result;
+  }
+  const first = await pair();
+  const locked = await pair();
+  assert.deepEqual(first.auth.teamAuth, {required:true, configured:false, account:null});
+  assert.deepEqual(first.auth.devices, []);
+  assert.deepEqual(first.auth.environments, []);
+  assert.equal((await req(locked.socket, 'collab.list')).error, 'account_login_required');
+  const events: string[] = [];
+  locked.socket.on('message', data => events.push(JSON.parse(String(data)).type));
+  const offered = waitMessage(locked.socket, f => f.type === 'channel.error');
+  locked.socket.send(JSON.stringify({type:'channel.offer',deviceId:'workstation'}));
+  assert.equal((await offered).error, 'account_login_required');
+  connector.socket.send(JSON.stringify({type:'channel.ready',clientId:locked.auth.clientId}));
+  const pong = waitMessage(connector.socket, f => f.type === 'pong');
+  connector.socket.send('{"type":"ping"}');
+  await pong;
+  assert.equal((await req(first.socket,'team.bootstrap',{username:'owner',password:'test passphrase for owner'})).ok,true);
+  const owner = await pair(first.identity);
+  assert.equal(owner.auth.teamAuth.account.role, 'owner');
+  assert.deepEqual(owner.auth.devices,['workstation']);
+  assert.equal((await req(owner.socket, 'team.createMember', {username:'member',password:'test passphrase for member'})).ok,true);
+  assert.equal((await req(owner.socket, 'collab.createProject', {name:'Work'})).ok,true);
+  assert.equal((await req(locked.socket, 'team.overview')).error,'account_login_required');
+  assert.equal(events.includes('channel.ready') || events.includes('presence') || events.includes('collab.changed'), false);
+  assert.equal((await req(locked.socket, 'team.login', {username:'member',password:'test passphrase for member'})).ok,true);
+  const member = await pair(locked.identity);
+  assert.equal(member.auth.teamAuth.account.role,'member');
+  assert.equal((await req(member.socket,'collab.list')).data.projects[0].name,'Work');
+  assert.equal((await req(member.socket,'device.rename',{deviceId:'workstation', label:'Oops'})).error,'account_forbidden');
+  assert.equal((await req(member.socket,'team.createMember',{username:'other',password:'test passphrase for other'})).error,'account_forbidden');
+  const unbound = await pair();
+  assert.equal((await req(member.socket,'team.revokeDevice',{deviceId:unbound.identity.id})).ok,false);
+  assert.equal(relay.deviceRegistry.isApproved('client',unbound.identity),true);
+  assert.equal((await req(member.socket,'team.revokeDevice',{deviceId:owner.identity.id})).error,'account_forbidden');
+  const closed = once(member.socket,'close');
+  assert.equal((await req(owner.socket,'team.setEnabled',{accountId:member.auth.teamAuth.account.id,enabled:false})).ok, true);
+  assert.equal((await closed)[0],4005);
+  assert.equal((await pair(locked.identity)).auth.teamAuth.account,null);
+  assert.equal((await req(owner.socket,'team.setEnabled',{accountId:member.auth.teamAuth.account.id,enabled:true})).ok,true);
+  assert.equal((await req(locked.socket,'team.login',{username:'member',password:'test passphrase for member'})).ok,true);
+  const reconnected = await pair(locked.identity);
+  const revoked = once(reconnected.socket, 'close');
+  assert.equal((await req(owner.socket,'team.revokeDevice',{deviceId:locked.identity.id})).ok, true);
+  assert.equal((await revoked)[0],4403);
+  assert.equal(relay.deviceRegistry.isApproved('client',locked.identity),false);
+  const pairedAgain = await pair(locked.identity);
+  assert.equal(pairedAgain.auth.teamAuth.account,null);
+  assert.equal((await req(pairedAgain.socket,'collab.list')).error,'account_login_required');
+  const loggedOut = once(owner.socket,'close');
+  assert.equal((await req(owner.socket,'team.logout')).ok,true);
+  assert.equal((await loggedOut)[0],4005);
+  assert.equal((await pair(first.identity)).auth.teamAuth.account,null);
+});
+
 test('Relay releases a disconnected browser identity at each connector', async t => {
   const server = createBridgeServer({ connectorToken: TOKEN });
   t.after(() => server.close());
@@ -818,4 +895,72 @@ test('server rejects browser WebSocket connections from another origin', async (
   const [, response] = await once(socket, 'unexpected-response');
   assert.equal(response.statusCode, 403);
   response.resume();
+});
+
+test('collaboration over authenticated sockets only grants project control to clients and one claim to a worker', async t => {
+  const server = createBridgeServer({ connectorToken: TOKEN });
+  const address = await server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  const url = 'ws://127.0.0.1:' + address.port + '/ws';
+  const browser = await authenticateSocket({ url, role: 'client', registry: server.deviceRegistry });
+  const second = await authenticateSocket({ url, role: 'client', registry: server.deviceRegistry });
+  const alpha = await authenticateSocket({ url, role: 'connector', deviceId: 'alpha', token: TOKEN, registry: server.deviceRegistry });
+  const beta = await authenticateSocket({ url, role: 'connector', deviceId: 'beta', token: TOKEN, registry: server.deviceRegistry });
+  function waitFor(socket: WebSocket, predicate: (frame: any) => boolean) {
+    return new Promise<any>(resolve => {
+      function message(data: Buffer) {
+        const frame = JSON.parse(data.toString());
+        if (!predicate(frame)) return;
+        socket.off('message', message);
+        resolve(frame);
+      }
+      socket.on('message', message);
+    });
+  }
+  let serial = 0;
+  function rpc(socket: WebSocket, action: string, payload: Record<string, unknown> = {}) {
+    const requestId = String(++serial);
+    const response = waitFor(socket, frame => frame.type === 'relay.response' && frame.requestId === requestId);
+    socket.send(JSON.stringify({ type: 'relay.request', requestId, action: 'collab.' + action, payload }));
+    return response;
+  }
+  const changed = waitFor(second.socket, frame => frame.type === 'collab.changed');
+  const created = await rpc(browser.socket, 'createProject', { name: 'Release' });
+  const projectId = created.data.project.id;
+  await changed;
+  assert.equal((await rpc(second.socket, 'list')).data.projects[0].name, 'Release');
+  for (const deviceId of ['alpha', 'beta']) assert.equal((await rpc(second.socket, 'configureMember',
+    { projectId, deviceId, workspace: '/' + deviceId, enabled: true })).ok, true);
+  const { files } = (await rpc(browser.socket, 'files.add', { projectId, name: 'design.md', text: 'Review this change' })).data;
+  const fileId = files[0].id;
+  assert.equal((await rpc(browser.socket, 'addTask', { projectId, title: 'Review', fileIds: [fileId] })).ok, true);
+  assert.equal((await rpc(second.socket, 'files.remove', { projectId, fileId })).error, 'collab_file_in_use');
+  assert.equal((await rpc(alpha.socket, 'list')).error, 'unsupported_relay_action');
+  assert.equal((await rpc(alpha.socket, 'files.list', { projectId })).error, 'unsupported_relay_action');
+  assert.equal((await rpc(browser.socket, 'claim')).error, 'unsupported_relay_action');
+  const claims = await Promise.all([rpc(alpha.socket, 'claim'), rpc(beta.socket, 'claim')]);
+  const taken = claims.map(frame => frame.data.assignment).filter(Boolean);
+  assert.equal(taken.length, 1);
+  const [assignment] = taken;
+  assert.deepEqual(assignment.files, files);
+  const snapshot = (await rpc(second.socket, 'list')).data.projects[0];
+  assert.doesNotMatch(JSON.stringify(snapshot), new RegExp(assignment.claimId));
+  const winner = assignment.task.deviceId === 'alpha' ? alpha : beta;
+  const loser = winner === alpha ? beta : alpha;
+  assert.equal((await rpc(browser.socket, 'pollApproval', {claimId: assignment.claimId})).error, 'unsupported_relay_action');
+  assert.equal((await rpc(loser.socket, 'pollApproval', {claimId: assignment.claimId})).error, 'collab_claim_mismatch');
+  assert.equal((await rpc(winner.socket, 'decideApproval', {claimId: assignment.claimId})).error, 'unsupported_relay_action');
+  const approval = { projectId, taskId: assignment.task.id, claimId: assignment.claimId,
+    approvalId: 'verify', summary: 'Run project checks' };
+  assert.deepEqual((await rpc(winner.socket, 'pollApproval', approval)).data, {decision:null});
+  assert.equal((await rpc(browser.socket, 'decideApproval', {projectId, taskId: approval.taskId,
+    approvalId: approval.approvalId, decision:'allow'})).ok, true);
+  assert.deepEqual((await rpc(winner.socket, 'pollApproval', approval)).data, {decision:'allow'});
+  const finish = { projectId, taskId: assignment.task.id, claimId: assignment.claimId, status: 'completed', result: 'Changes reviewed' };
+  assert.equal((await rpc(loser.socket, 'finish', finish)).error, 'collab_claim_mismatch');
+  assert.equal((await rpc(winner.socket, 'finish', finish)).ok, true);
+  assert.equal((await rpc(second.socket, 'files.remove', { projectId, fileId })).ok, true);
+  server.deviceRegistry.remove('client', second.identity.id);
+  assert.equal((await rpc(second.socket, 'list')).error, 'device_not_approved');
+  for (const item of [alpha, beta, browser, second]) item.socket.close();
 });

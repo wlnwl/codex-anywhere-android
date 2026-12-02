@@ -287,7 +287,7 @@ function appendAccumulator(accumulator: DiffAccumulator, value: unknown) {
   accumulator.truncated ||= bounded.truncated;
 }
 
-function boundedUtf8(value: string, maxBytes: number) {
+export function boundedUtf8(value: string, maxBytes: number) {
   const bytes = Buffer.from(value, 'utf8');
   if (bytes.length <= maxBytes) return { text: value, truncated: false };
   let text = bytes.subarray(0, Math.max(0, maxBytes)).toString('utf8');

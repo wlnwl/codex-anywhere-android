@@ -11,6 +11,8 @@ public class MainActivity extends Activity {
  String historyRequestId="",historySignature="",conversationTitle="",streamText="",streamTurnId="";
  boolean foreground=true,historyLoaded=false,historyDirty=false,selectingDevice=false,forceHistoryBottom=false;
  boolean relayAuthenticated=false;
+ String teamUsername="";
+ DialogUi.Sheet teamDialog;
  Dialog deviceSheet;
  AccountUi accounts;
  ModelUi models;
@@ -374,6 +376,9 @@ public class MainActivity extends Activity {
      else openAgentInfo();
    });
    addActionRow(sheet, "通知", this::notificationSettings, "停止任务", this::stopTurn);
+   if(!teamUsername.isEmpty()) addActionRow(sheet, "团队工作台",
+       () -> startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(server))),
+       "退出团队账号", this::confirmTeamLogout);
 
    LinearLayout appearance = new LinearLayout(this);
    appearance.setGravity(Gravity.CENTER_VERTICAL);
@@ -445,7 +450,30 @@ public class MainActivity extends Activity {
    try {
      JSONObject e=new JSONObject(raw);String type=e.optString("type");
      if(type.equals("status")){notice(e.optString("message"));return;}
+     if(type.equals("teamRequired")&&isCurrentRelay(e)) {
+       if(connectionBusy&&completeConnection!=null)completeConnection.run();
+       invalidateRelay(); teamUsername="";
+       if(sessionDrawer!=null)sessionDrawer.dismiss();
+       if(actionsSheet!=null)actionsSheet.dismiss();
+       notifications.clear();notificationTarget=null;
+       historyMessages=new ArrayList<>();historySignature="";historyLoaded=false;
+       sessionCatalog=new JSONArray();thread="";conversationTitle="";streamText="";streamTurnId="";
+       draft.setText("");showNoConversation();
+       showTeamLogin(e.optBoolean("setup"),e.getInt("connection"));return;
+     }
+     if(type.equals("teamError")&&isCurrentRelay(e)) {
+       String error=e.optString("message");
+       String detail="请检查连接后重试。";
+       if(error.equals("invalid_credentials"))detail="用户名或密码有误，或账号已停用。";
+       if(error.equals("invalid_username"))detail="用户名应有 3–48 个字，只能包含字母、数字、点、下划线或横线。";
+       if(error.equals("invalid_password"))detail="密码长度应为 12–256 个字符。";
+       if(error.contains("limit"))detail="尝试次数过多，请稍后重试。";
+       if(error.equals("team_already_configured"))detail="团队已完成设置，请重新连接并登录。";
+       if(teamDialog!=null){teamDialog.setBusy(false,"");teamDialog.setError(detail);}else notice(detail);
+       return;
+     }
      if(type.equals("authenticated")) {
+       teamUsername=e.optString("teamAccount");dismissTeamDialog();
        relayAuthenticated=true;
        android.util.Log.i("AIAnywhere","relay authenticated");
        if(connectionBusy&&completeConnection!=null)completeConnection.run();
@@ -490,6 +518,7 @@ public class MainActivity extends Activity {
      }
      if(type.equals("disconnected")||type.equals("error")) {
        if("relay".equals(e.optString("scope"))) {
+         teamUsername="";dismissTeamDialog();
          if(e.optInt("code")==4403&&isCurrentRelay(e)){notifications.clear();notificationTarget=null;}
          invalidateRelay();
          android.util.Log.i("AIAnywhere","relay unavailable code="+e.optInt("code")+" retrying="+e.optBoolean("retrying"));
@@ -1536,6 +1565,45 @@ public class MainActivity extends Activity {
    if(code==4429)return "尝试次数过多，请稍后使用新链接重试。";
    if(code==4001)return "连接超时，请检查网络后重试。";
    return event.optString("message","连接失败，请检查网络和服务器地址。");
+ }
+
+ void dismissTeamDialog() {
+   if(teamDialog!=null){DialogUi.Sheet previous=teamDialog;teamDialog=null;previous.dismiss();}
+ }
+
+ void showTeamLogin(boolean setup,int connection) {
+   dismissTeamDialog();
+   String title=setup?"设置首个团队管理员":"登录团队账号";
+   DialogUi.Sheet sheet=popupUi.create("AI Anywhere",title,relayOrigin(server));
+   teamDialog=sheet;
+   sheet.content.addView(popupUi.label("用户名"));
+   EditText username=popupUi.field("团队用户名","",false);
+   sheet.content.addView(username);
+   sheet.content.addView(popupUi.label("密码"));
+   EditText password=popupUi.field(setup?"至少 12 个字符":"输入密码","",false);
+   password.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+   password.setSingleLine(true);password.setSaveEnabled(false);
+   sheet.content.addView(password);
+   sheet.setSecondary("取消",sheet::dismiss);
+   sheet.setPrimary(setup?"设置管理员":"登录",()->{
+     String name=username.getText().toString().trim(),secret=password.getText().toString();
+     if(name.isEmpty()||secret.isEmpty()){sheet.setError("请输入用户名和密码。");return;}
+     sheet.setError("");sheet.setBusy(true,"正在验证…");
+     js("teamSignIn("+connection+","+JSONObject.quote(name)+","+JSONObject.quote(secret)+")");
+     password.setText("");
+   });
+   sheet.dialog.setOnDismissListener(ignored->{
+     password.setText("");
+     if(teamDialog==sheet){teamDialog=null;js("cancelConnection()");notice("已退出团队登录。");}
+   });
+   notice(title);sheet.show();
+ }
+
+ void confirmTeamLogout() {
+   DialogUi.Sheet sheet=popupUi.create("团队账号","退出 "+teamUsername+"？","此手机下次连接时需要重新登录。");
+   sheet.setSecondary("取消",sheet::dismiss);
+   sheet.setPrimary("退出",()->{sheet.dismiss();js("teamSignOut()");});
+   sheet.show();
  }
 
  void finishConnectionError(String message) {

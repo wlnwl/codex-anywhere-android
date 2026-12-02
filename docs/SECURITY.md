@@ -10,7 +10,7 @@ Use the latest tagged release or current `main`, and keep the browser, relay, an
 revision. The protocol is strict and intentionally has no plaintext, missing-capability, or older-version
 fallback.
 
-AI Anywhere is designed for one trusted user. It is not a multi-tenant identity service.
+Each relay serves one trusted development team. With BRIDGE_REQUIRE_ACCOUNT=1, approved controllers must also sign in. The first directly paired controller can create the owner. The owner provisions members and manages devices. Members share access to project files and the approved execution nodes. The private .team.json file beside the device registry stores salted scrypt password hashes and device bindings.
 
 ## Desktop task isolation
 
@@ -35,10 +35,11 @@ Do not put credentials, private addresses, conversation content, or local paths 
 
 ## What is protected
 
+The team workspace is shared by the authorized controllers on the relay. The relay can read project context, worker paths, queued tasks, results and explicitly uploaded files. It stores these in the device registry's sibling `.collab.json` and `.collab-files.json` files. Use HTTPS/WSS for public deployments and keep these files in private backups. Setting `BRIDGE_COLLAB_ROOTS` on a connector authorizes the relay and its paired clients to dispatch tasks to those directories, within the connector's existing allowed roots. Claims are bound to the approved connector identity.
+
 - Codex, projects, attachments, and generated files stay on the selected connector node. Personal
   computers accept no public inbound connection; a same-host ECS connector uses the relay's loopback entry.
-- The relay has no conversation database and does not intentionally persist messages, previews,
-  visualizations, or download chunks. It persists device trust state and a separate private mode-0600
+- Direct chat history lives on the execution nodes. The relay persists device trust state and a separate private mode-0600
   snapshot containing device IDs, roles, connection counts, and last connected/seen timestamps. The
   activity snapshot contains no keys, IP addresses, or content and has no public query endpoint. Only
   the Relay writes activity, separately from administrator approvals and revocations.
@@ -47,9 +48,8 @@ Do not put credentials, private addresses, conversation content, or local paths 
 - Every connector needs its connector-only secret and a separately administrator-approved Ed25519
   identity. Windows protects both connector credentials with current-user DPAPI. The Linux installer uses
   a mode-0600 systemd environment file and a mode-0600 identity under the service account.
-- Browser and connector authenticate ephemeral X25519 keys, then protect application frames with
-  XChaCha20-Poly1305. The relay routes ciphertext and can see metadata, timing, and approximate size—not
-  message or file content.
+- Browser and connector authenticate ephemeral X25519 keys and protect direct chat and file preview frames with
+  XChaCha20-Poly1305. The relay sees their routing metadata, timing and approximate size.
 - Authentication uses fresh challenges, expires authenticated sockets after one hour by default, throttles
   repeated failures, validates browser origins, and limits frame size.
 
