@@ -5,16 +5,16 @@ import { copyFile, lstat, mkdir, mkdtemp, realpath, rm, rmdir } from 'node:fs/pr
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import type { CollabAssignment } from '../shared/collaboration.js';
+import { COLLAB_PATCH_MAX_BYTES, type CollabAssignment } from '../shared/collaboration.js';
 
 const run = promisify(execFile);
-const patchBudget = 16 * 1024;
+const inlineBudget = 16 * 1024;
 export type TaskWorktree = { path: string; branch: string; base: string; gitDir: string; inheritedTree?: string };
 type GitError = Error & { code?: string | number; stderr?: Buffer };
-type GitOptions = { maxBuffer?: number; index?: string; input?: string };
+type GitOptions = { maxBuffer?: number; index?: string; input?: string | Buffer };
 
 // Housekeeping must use this checkout even if the connector was launched from a Git hook.
-function git(cwd: string, args: string[], signal: AbortSignal, options: GitOptions = {}) {
+export function git(cwd: string, args: string[], signal: AbortSignal, options: GitOptions = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
   Object.assign(env, { LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' });
   if (options.index) env.GIT_INDEX_FILE = options.index;
@@ -29,7 +29,7 @@ function git(cwd: string, args: string[], signal: AbortSignal, options: GitOptio
   return command;
 }
 
-function key(...ids: string[]) {
+export function key(...ids: string[]) {
   return createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0, 24);
 }
 
@@ -83,7 +83,7 @@ export async function applyPrerequisitePatches(tree: TaskWorktree, patches: NonN
   const unique = new Map<string, string>();
   for (const { taskId, base, content } of patches) {
     if (base !== tree.base) throw new Error('collab_dependency_base_mismatch: ' + taskId);
-    if (!content.startsWith('diff --git ') || Buffer.byteLength(content) > patchBudget
+    if (!content.startsWith('diff --git ') || Buffer.byteLength(content) > COLLAB_PATCH_MAX_BYTES
       || (unique.has(taskId) && unique.get(taskId) !== content)) throw new Error('collab_invalid_dependency_patch: ' + taskId);
     unique.set(taskId, content);
   }
@@ -105,8 +105,7 @@ export async function applyPrerequisitePatches(tree: TaskWorktree, patches: NonN
   tree.inheritedTree = (await git(tree.path, [...repo, 'write-tree'], signal)).stdout.toString().trim();
 }
 
-export async function worktreeHandoff(tree: TaskWorktree, result: string, signal: AbortSignal): Promise<{ result: string; worktreePatchHash?: string; needsExport?: boolean }> {
-  const summary = result + '\n\nGit worktree: ' + tree.path + '\nBranch: ' + tree.branch + '\nBase: ' + tree.base;
+export async function captureWorktreePatch(tree: TaskWorktree, baseline: string, signal: AbortSignal) {
   // Start with the actual staging state and mark untracked, non-ignored files as intent-to-add
   // in a private index. The worker's real index and user-created commits stay untouched.
   if (relative(tree.path, await realpath(tree.path))) throw new Error('collab_git_worktree_moved');
@@ -116,20 +115,35 @@ export async function worktreeHandoff(tree: TaskWorktree, result: string, signal
   try {
     await copyFile(join(tree.gitDir, 'index'), index);
     await git(tree.path, [...repository, 'add', '--intent-to-add', '--all', '--', '.'], signal, { index });
-    const patch = (await git(tree.path, [...repository, 'diff', '--no-color', '--binary', '--no-ext-diff', '--no-textconv',
-      '--src-prefix=a/', '--dst-prefix=b/', tree.inheritedTree ?? tree.base, '--', '.'], signal, { index, maxBuffer: patchBudget })).stdout;
-    if (!patch.length) return { result: summary };
-    const shared = summary + '\n\n```diff\n' + patch.toString('utf8') + '```';
-    if (isUtf8(patch) && Buffer.byteLength(JSON.stringify(shared)) <= 32 * 1024) {
-      return { result: shared, worktreePatchHash: createHash('sha256').update(patch).digest('hex') };
-    }
-  } catch (error) {
-    signal.throwIfAborted();
-    if ((error as GitError).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+    return (await git(tree.path, [...repository, 'diff', '--no-color', '--binary', '--no-ext-diff', '--no-textconv',
+      '--src-prefix=a/', '--dst-prefix=b/', baseline, '--', '.'], signal, { index, maxBuffer: COLLAB_PATCH_MAX_BYTES })).stdout;
   } finally {
     await rm(index, { force: true });
     await rm(index + '.lock', { force: true });
     await rmdir(temp);
   }
-  return { needsExport: true, result: summary + '\nThe complete patch exceeds the text handoff limit or contains non-UTF-8 text. Export it from the retained worktree before integrating.' };
+}
+
+export async function worktreeHandoff(tree: TaskWorktree, result: string, signal: AbortSignal): Promise<{
+  result: string; worktreePatchHash?: string; worktreePatch?: string; needsExport?: boolean;
+}> {
+  const summary = result + '\n\nGit worktree: ' + tree.path + '\nBranch: ' + tree.branch + '\nBase: ' + tree.base;
+  try {
+    const patch = await captureWorktreePatch(tree, tree.inheritedTree ?? tree.base, signal);
+    if (!patch.length) return { result: summary };
+    if (isUtf8(patch)) {
+      const content = patch.toString('utf8');
+      const hash = createHash('sha256').update(patch).digest('hex');
+      const inline = summary + '\n\n```diff\n' + content + '```';
+      if (patch.length <= inlineBudget && Buffer.byteLength(JSON.stringify(inline)) <= 32 * 1024) {
+        return { result: inline, worktreePatchHash: hash };
+      }
+      return { result: summary + '\nA verified Git patch is available to downstream native workers (' + patch.length + ' bytes).',
+        worktreePatchHash: hash, worktreePatch: content };
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    if ((error as GitError).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+  }
+  return { needsExport: true, result: summary + '\nThe complete patch exceeds the sharing limit or contains non-UTF-8 text. Export it from the retained worktree before integrating.' };
 }

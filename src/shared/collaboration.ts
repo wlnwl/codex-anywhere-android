@@ -11,6 +11,7 @@ export type CollabMember = {
 };
 
 export type CollabStatus = 'queued' | 'running' | 'completed' | 'failed';
+export type CollabReviewEvidence = { deviceId: string | null; reason: string; worktree?: CollabTask['worktree'] };
 
 export type CollabTask = {
   id: string;
@@ -23,9 +24,15 @@ export type CollabTask = {
   scope?: string;
   expectedOutput?: string;
   workspaceEdits?: boolean;
+  reviewOfTaskId?: string;
+  reviewEvidence?: CollabReviewEvidence;
+  reviewDecision?: 'retry' | 'blocked';
+  resumeAfterReviewId?: string;
+  reviewResumeError?: string;
   worktreeMode?: 'auto' | 'required' | 'off';
   worktree?: { path: string; branch: string; base: string };
   worktreePatchHash?: string;
+  storedWorktreePatch?: boolean;
   approval?: { id: string; summary: string; decision: 'allow' | 'deny' | null };
   fileIds: string[];
   status: CollabStatus;
@@ -40,6 +47,7 @@ export type CollabProject = {
   name: string;
   context: string;
   members: CollabMember[];
+  reviewDeviceId?: string;
   tasks: CollabTask[];
   createdAt: number;
 };
@@ -51,11 +59,15 @@ export type CollabAssignment = {
   workspace: string;
   task: CollabTask;
   claimId: string;
+  largePatchesSupported?: boolean;
   previousResults: string[];
+  review?: CollabReviewEvidence & { taskId: string; title: string; instructions: string; scope?: string; expectedOutput?: string; workflowId?: string };
+  resumeWorktree?: CollabTask['worktree'];
   patches?: Array<{ taskId: string; base: string; content: string }>;
   files: CollabFile[];
 };
 
+export const COLLAB_PATCH_MAX_BYTES = 256 * 1024;
 export const COLLAB_FILE_MAX_BYTES = 32 * 1024;
 export const COLLAB_PROJECT_MAX_FILE_BYTES = 256 * 1024;
 export const COLLAB_TASK_MAX_FILE_BYTES = 64 * 1024;

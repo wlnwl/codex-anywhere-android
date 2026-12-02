@@ -11,6 +11,7 @@ import { resolveAllowedWorkspace } from './workspace-policy.js';
 import { boundedUtf8 } from './turn-diffs.js';
 import { applyPrerequisitePatches, prepareTaskWorktree, worktreeHandoff, type TaskWorktree } from './git-worktree.js';
 import { runClaudeCode } from './claude-code.js';
+import { restoreReviewedWork, reviewFailedTask } from './worktree-review.js';
 
 export type CollaborationRuntime = Pick<CodexAppServer | AntigravityAcpServer,
   'on' | 'off' | 'ensureStarted' | 'startTurn' | 'readTurnDiff' | 'respondApproval' | 'stopTurn' | 'close'>;
@@ -21,6 +22,7 @@ type WorkerOptions = {
   worktreeStore?: string;
   runtimeName?: 'codex' | 'antigravity' | 'claude-code';
   claudeBin?: string;
+  antigravityBin?: string;
   collaborationPermissionMode?: PermissionMode;
   createRuntime(cwd: string, permissionMode: PermissionMode): CollaborationRuntime;
   isBusy(): boolean;
@@ -159,12 +161,15 @@ export class CollaborationWorker {
     const { signal } = this.controller;
     while (!signal.aborted) {
       if (!this.options.isBusy()) {
-        const { assignment } = await this.request('collab.claim', { worktrees: true, runtimeName: this.options.runtimeName,
+        const { assignment } = await this.request('collab.claim', { worktrees: true, largePatches: true, resumeWorktree: true,
+          taskReview: this.options.runtimeName === 'antigravity', runtimeName: this.options.runtimeName,
           collaborationPermissionMode: this.options.collaborationPermissionMode }) as { assignment: CollabAssignment | null };
         if (assignment) {
           let status = 'completed';
           let result: string;
           let worktreePatchHash: string | undefined;
+          let worktreePatch: string | undefined;
+          let reviewDecision: string | undefined;
           let tree: TaskWorktree | null = null;
           try {
             if (!isAbsolute(assignment.workspace)) throw new Error('project_absolute_directory_required');
@@ -173,32 +178,49 @@ export class CollaborationWorker {
             if (!(await stat(cwd)).isDirectory()) throw new Error('project_directory_required');
             signal.throwIfAborted();
             const taskSignal = AbortSignal.any([signal, AbortSignal.timeout(30 * 60_000)]);
-            tree = await prepareTaskWorktree(cwd, assignment, taskSignal, this.options.worktreeStore);
-            if (tree) {
-              await this.request('collab.worktreeReady', { projectId: assignment.projectId, taskId: assignment.task.id,
-                claimId: assignment.claimId, path: tree.path, branch: tree.branch, base: tree.base });
-            }
-            if (assignment.patches?.length) {
-              if (!tree) throw new Error('collab_dependency_requires_git_worktree');
-              await applyPrerequisitePatches(tree, assignment.patches, taskSignal);
-            }
-            const taskCwd = tree?.path ?? cwd;
-            taskSignal.throwIfAborted();
-            if (this.options.runtimeName === 'claude-code') {
-              result = await runClaudeCode(this.options.claudeBin || 'claude', taskCwd, taskPrompt(assignment, tree),
-                assignment.task.workspaceEdits === true, taskSignal);
+            if (assignment.task.reviewOfTaskId || assignment.review) {
+              if (this.options.runtimeName !== 'antigravity' || !assignment.review || assignment.review.taskId !== assignment.task.reviewOfTaskId) {
+                throw new Error('collab_agy_review_assignment_invalid');
+              }
+              ({ result, reviewDecision } = await reviewFailedTask(this.options.antigravityBin || 'agy', cwd, assignment, taskSignal));
             } else {
-              const permissionMode = assignment.task.workspaceEdits === false ? 'ask' : this.options.collaborationPermissionMode
-                ?? (assignment.task.workflowId && assignment.task.workspaceEdits ? 'auto' : 'ask');
-              result = await runTask(this.options.createRuntime(taskCwd, permissionMode), taskCwd, assignment, taskSignal, tree, permissionMode, (approvalId, summary) =>
-                this.request('collab.pollApproval', { projectId: assignment.projectId, taskId: assignment.task.id,
-                  claimId: assignment.claimId, approvalId, summary }));
-            }
-            if (tree) {
-              const handoff = await worktreeHandoff(tree, result, taskSignal);
-              result = handoff.result;
-              worktreePatchHash = handoff.worktreePatchHash;
-              if (handoff.needsExport) status = 'failed';
+              tree = await prepareTaskWorktree(cwd, assignment, taskSignal, this.options.worktreeStore);
+              if (tree) {
+                await this.request('collab.worktreeReady', { projectId: assignment.projectId, taskId: assignment.task.id,
+                  claimId: assignment.claimId, path: tree.path, branch: tree.branch, base: tree.base });
+              }
+              if (assignment.patches?.length) {
+                if (!tree) throw new Error('collab_dependency_requires_git_worktree');
+                await applyPrerequisitePatches(tree, assignment.patches, taskSignal);
+              }
+              if (assignment.resumeWorktree) {
+                if (!tree) throw new Error('collab_resume_requires_new_worktree');
+                await restoreReviewedWork(cwd, assignment, tree, taskSignal);
+              }
+              const taskCwd = tree?.path ?? cwd;
+              taskSignal.throwIfAborted();
+              if (this.options.runtimeName === 'claude-code') {
+                result = await runClaudeCode(this.options.claudeBin || 'claude', taskCwd, taskPrompt(assignment, tree),
+                  assignment.task.workspaceEdits === true, taskSignal);
+              } else {
+                const permissionMode = assignment.task.workspaceEdits === false ? 'ask' : this.options.collaborationPermissionMode
+                  ?? (assignment.task.workflowId && assignment.task.workspaceEdits ? 'auto' : 'ask');
+                result = await runTask(this.options.createRuntime(taskCwd, permissionMode), taskCwd, assignment, taskSignal, tree, permissionMode, (approvalId, summary) =>
+                  this.request('collab.pollApproval', { projectId: assignment.projectId, taskId: assignment.task.id,
+                    claimId: assignment.claimId, approvalId, summary }));
+              }
+              if (tree) {
+                const handoff = await worktreeHandoff(tree, result, taskSignal);
+                result = handoff.result;
+                worktreePatchHash = handoff.worktreePatchHash;
+                worktreePatch = handoff.worktreePatch;
+                if (worktreePatch && !assignment.largePatchesSupported) {
+                  result += '\nUpdate the relay to transfer the complete patch or export it from the retained worktree.';
+                  worktreePatch = undefined;
+                  worktreePatchHash = undefined;
+                  status = 'failed';
+                } else if (handoff.needsExport) status = 'failed';
+              }
             }
           } catch (error) {
             status = 'failed';
@@ -209,6 +231,7 @@ export class CollaborationWorker {
           await this.request('collab.finish', {
             projectId: assignment.projectId, taskId: assignment.task.id, claimId: assignment.claimId,
             status, result, ...(worktreePatchHash ? { worktreePatchHash } : {}),
+            ...(worktreePatch ? { worktreePatch } : {}), ...(reviewDecision ? { reviewDecision } : {}),
           });
           continue;
         }

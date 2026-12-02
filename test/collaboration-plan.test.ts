@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { CollaborationBoard } from '../src/server/collaboration-board.js';
 import { parseCollaborationPlan } from '../src/shared/collaboration-plan.js';
@@ -58,6 +61,48 @@ test('native worktrees receive verified incremental patches once in dependency o
   const last = claim('native');
   assert.deepEqual(last.patches, [first.patch, next.patch]);
   assert.doesNotMatch(last.previousResults.join(''), /diff --git/);
+});
+
+test('detached native patches survive restart, skip older workers, verify their hash and leave with the project', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'anywhere-patches-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'board.json');
+  let board = new CollaborationBoard(path, () => []);
+  const key = () => 'key';
+  const { id: projectId } = board.edit('collab.createProject', { name: 'Handoff' }, key).project;
+  const edit = (action: string, payload: Record<string, unknown>) => board.edit('collab.' + action, { projectId, ...payload }, key);
+  edit('configureMember', { deviceId: 'node', enabled: true, workspace: '/repo' });
+  edit('addPlan', { title: 'Build', workflowId: 'b15223b2-60a7-49da-bd72-8cc66ad442d4', integrate: false,
+    planText: 'Produce src/a.ts\nValidate [after: 1]\nAdditional check [after: 1]' });
+  const claim = (largePatches: boolean) => board.claim('node', key(), true, { largePatches }).assignment;
+  const first = claim(true)!;
+  const payload = { projectId, taskId: first.task.id, claimId: first.claimId };
+  const base = 'f'.repeat(40);
+  board.recordWorktree('node', key(), { ...payload, path: '/repo/tree', branch: 'feature', base });
+  const worktreePatch = 'diff --git a/a b/a\n+' + 'abcdef'.repeat(10000) + '\n';
+  const worktreePatchHash = createHash('sha256').update(worktreePatch).digest('hex');
+  const done = { ...payload, status: 'completed', result: 'Changes available', worktreePatch, worktreePatchHash };
+  assert.throws(() => board.finish('node', key(), { ...done, worktreePatchHash: '1'.repeat(64) }), /invalid_worktree_patch/);
+  board.finish('node', key(), done);
+  board.finish('node', key(), done);
+  const saved = join(path + '.patches', first.task.id);
+  assert.equal(readFileSync(saved, 'utf8'), worktreePatch);
+  assert.ok(!readFileSync(path, 'utf8').includes(worktreePatch.slice(0, 64)));
+  board = new CollaborationBoard(path, () => []);
+  edit('addTask', { title: 'Independent' });
+  const independent = claim(false)!;
+  assert.equal(independent.task.title, 'Independent');
+  board.finish('node', key(), { projectId, taskId: independent.task.id, claimId: independent.claimId, status: 'completed', result: 'Done' });
+  assert.equal(claim(false), null);
+  const next = claim(true)!;
+  assert.deepEqual(next.patches, [{ taskId: first.task.id, base, content: worktreePatch }]);
+  assert.equal(next.previousResults.some(item => item.includes(worktreePatch)), false);
+  board.finish('node', key(), { projectId, taskId: next.task.id, claimId: next.claimId, status: 'completed', result: 'Verified' });
+  writeFileSync(saved, 'unexpected modification');
+  assert.equal(claim(true), null);
+  assert.ok(board.list().projects[0].tasks.some(task => task.result === 'collab_saved_patch_unavailable' && task.status === 'failed'));
+  board.deleteProject(projectId);
+  assert.ok(!existsSync(saved));
 });
 
 test('the plan preview identifies independent scopes, shared paths and explicit or sequential dependencies', () => {

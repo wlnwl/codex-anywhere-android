@@ -14,6 +14,8 @@ Each relay serves one trusted development team. With BRIDGE_REQUIRE_ACCOUNT=1, n
 
 The owner manages API credentials and enables channels per project. An explicit assignment sends the project context, task text, selected files and prerequisite results to the provider. API credentials are stored in an encrypted `.agents.json` file beside the device registry. Keep that file and its `.agents.json.key` in private backups. Custom HTTPS gateway origins require configuration on the relay host.
 
+Include the private `.collab.json.patches` directory beside the device registry in backups with the project board. It stores Git patches for dependent native workers.
+
 Native workers create and retain local task worktrees. The team can see the worker path, branch and baseline commit in the task card and handoff. API workers produce text or proposed patches. Authorized native workers perform filesystem edits.
 
 ## Desktop task isolation

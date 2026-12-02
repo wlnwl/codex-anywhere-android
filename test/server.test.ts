@@ -1157,6 +1157,20 @@ test('collaboration over authenticated sockets only grants project control to cl
   assert.equal((await rpc(loser.socket, 'finish', finish)).error, 'collab_claim_mismatch');
   assert.equal((await rpc(winner.socket, 'finish', finish)).ok, true);
   assert.equal((await rpc(second.socket, 'files.remove', { projectId, fileId })).ok, true);
+  await rpc(alpha.socket, 'claim', { runtimeName: 'codex', taskReview: true });
+  await rpc(beta.socket, 'claim', { runtimeName: 'antigravity', taskReview: true });
+  assert.equal((await rpc(second.socket, 'configureReview', { projectId, reviewDeviceId: 'alpha' })).error, 'collab_review_agent_required');
+  assert.equal((await rpc(beta.socket, 'configureReview', { projectId, reviewDeviceId: 'beta' })).error, 'unsupported_relay_action');
+  assert.equal((await rpc(second.socket, 'configureReview', { projectId, reviewDeviceId: 'beta' })).ok, true);
+  await rpc(browser.socket, 'addTask', { projectId, title: 'Interrupted', targetDeviceId: 'alpha' });
+  const failed = (await rpc(alpha.socket, 'claim')).data.assignment;
+  await rpc(alpha.socket, 'finish', { projectId, taskId: failed.task.id, claimId: failed.claimId, status: 'failed', result: 'Interrupted' });
+  assert.equal((await rpc(beta.socket, 'claim', { runtimeName: 'codex', taskReview: true })).data.assignment, null);
+  assert.equal((await rpc(beta.socket, 'claim', { runtimeName: 'antigravity' })).data.assignment, null);
+  const review = (await rpc(beta.socket, 'claim', { runtimeName: 'antigravity', taskReview: true })).data.assignment;
+  assert.equal(review.review.taskId, failed.task.id);
+  assert.equal((await rpc(beta.socket, 'finish', { projectId, taskId: review.task.id, claimId: review.claimId,
+    status: 'completed', result: 'Investigate locally.', reviewDecision: 'blocked' })).ok, true);
   server.deviceRegistry.remove('client', second.identity.id);
   assert.equal((await rpc(second.socket, 'list')).error, 'device_not_approved');
   for (const item of [alpha, beta, browser, second]) item.socket.close();

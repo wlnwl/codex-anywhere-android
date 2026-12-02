@@ -338,12 +338,13 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                   workerSettings.set(socket, { runtime: payload.runtimeName, collaborationPermissionMode: mode });
                   changed = true;
                 }
-                const result = board.claim(meta.deviceId, meta.device.id, payload.worktrees === true);
-                if (result.assignment) {
-                  activeClaim.set(socket, result.assignment.claimId);
-                  changed = true;
-                }
-                data = result;
+                const result = board.claim(meta.deviceId, meta.device.id, payload.worktrees === true, {
+                  taskReview: payload.runtimeName === 'antigravity' && payload.taskReview === true,
+                  largePatches: payload.largePatches === true, resumeWorktree: payload.resumeWorktree === true,
+                });
+                if (result.assignment) activeClaim.set(socket, result.assignment.claimId);
+                if (result.assignment || result.changed) changed = true;
+                data = { assignment: result.assignment };
               } else if (action === 'collab.worktreeReady') {
                 if (!activeClaim.has(socket) || activeClaim.get(socket) !== payload.claimId) throw new Error('collab_claim_mismatch');
                 changed = board.recordWorktree(meta.deviceId, meta.device.id, payload);
@@ -410,14 +411,14 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               if (action === 'collab.files.remove' && board.fileInUse(payload.projectId, payload.fileId)) throw new Error('collab_file_in_use');
               data = sharedFiles.handle(action, payload);
               changed = action !== 'collab.files.list';
-            } else if (['collab.createProject', 'collab.configureMember', 'collab.addTask', 'collab.addWorkflow', 'collab.addPlan', 'collab.retryTask', 'collab.decideApproval'].includes(action)) {
+            } else if (['collab.createProject', 'collab.configureMember', 'collab.configureReview', 'collab.addTask', 'collab.addWorkflow', 'collab.addPlan', 'collab.retryTask', 'collab.decideApproval'].includes(action)) {
               if (action === 'collab.configureMember' && String(payload.deviceId).startsWith('api:') && meta.account?.role !== 'owner') {
                 throw new Error('account_forbidden');
               }
               data = board.edit(action, payload, route => route.startsWith('api:')
                 ? channels?.get(route)?.id
                 : deviceRegistry.listApproved().find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id,
-                action === 'collab.addPlan' ? agentCatalog() : []);
+                action === 'collab.addPlan' || action === 'collab.configureReview' ? agentCatalog() : []);
               changed = true;
             } else throw new Error('unsupported_relay_action');
             safeSend(socket, { type: 'relay.response', requestId, ok: true, data });

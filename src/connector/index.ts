@@ -286,6 +286,7 @@ function connect() {
         const worker = new CollaborationWorker({
           allowedRoots, collaborationRoots,
           runtimeName: collaborationAgent,
+          antigravityBin,
           collaborationPermissionMode: collaborationAgent === 'claude-code' ? undefined : collaborationPermissionMode,
           claudeBin: collaborationAgent === 'claude-code' ? claudeBin : undefined,
           isBusy: () => codex.activeTurns.size > 0,

@@ -80,8 +80,13 @@ test('cross-checkout patch includes committed, unstaged, new text and binary fil
   assert.deepEqual(await readFile(join(source.gitDir, 'index')), originalIndex);
   await writeFile(join(source.path, 'big.txt'), 'x'.repeat(30 * 1024));
   const large = await worktreeHandoff(source, 'Large result', signal);
-  assert.match(large.result, /exceeds the text handoff limit/); assert.doesNotMatch(large.result, /`{3}diff/);
-  assert.equal(large.worktreePatchHash, undefined);
+  assert.doesNotMatch(large.result, /`{3}diff/);
+  assert.ok(large.worktreePatch);
+  assert.equal(large.worktreePatchHash, createHash('sha256').update(large.worktreePatch).digest('hex'));
+  const receiver = await prepareTaskWorktree(root, assignment('receiver'), signal, store);
+  assert.ok(receiver);
+  await applyPrerequisitePatches(receiver, [{ taskId: 'one', base: source.base, content: large.worktreePatch }], signal);
+  assert.equal(await readFile(join(receiver.path, 'big.txt'), 'utf8'), 'x'.repeat(30 * 1024));
 });
 
 test('successive native tasks publish only incremental edits, including reversal of an inherited edit', async t => {
@@ -215,7 +220,7 @@ test('the worker advertises worktrees, consumes verified prerequisites before st
 
 test('oversized patches retain the native checkout and block completion; non-Git assignments reject native prerequisites', async t => {
   const { root, store, temp } = await fixture(t);
-  const large = 'content'.repeat(4000);
+  const large = 'content'.repeat(45000);
   const report = await runJob(assignment('large'), root, store, cwd => writeFile(join(cwd, 'large.txt'), large));
   assert.equal(report.status, 'failed');
   assert.equal(report.worktreePatchHash, undefined);

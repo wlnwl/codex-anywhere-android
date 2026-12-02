@@ -23,6 +23,10 @@ function errorLabel(err: unknown) {
   if (code === 'collab_connector_not_approved') return t('此设备需要重新配对。', 'Pair this connector again.');
   if (code === 'collab_invalid_files') return t('每项任务最多可选 32 个共享文件。', 'Select up to 32 shared files per task.');
   if (code === 'collab_task_not_failed') return t('此任务已由其他控制端重新排队。', 'Another controller has already requeued this task.');
+  if (code === 'collab_review_agent_required') return t('请选择项目中已启用、已获准的 Antigravity 连接器。', 'Choose an enabled, approved Antigravity connector in this project.');
+  if (code === 'collab_review_busy') return t('当前复查结束后可更换复查节点。', 'Wait for the current review to finish before changing the reviewer.');
+  if (code === 'collab_review_pending') return t('该任务正在等待复查结果，请查看原任务与复查记录。', 'Check the original task and its review before retrying.');
+  if (code === 'collab_file_missing') return t('此任务的共享文件已被移除。', 'A shared file for this task was removed.');
   if (code === 'collab_approval_expired') return t('这次审批请求已失效，请查看任务的最新状态。', 'This approval request expired. Check the latest task status.');
   if (code === 'collab_approval_decided') return t('其他设备已经处理了这次审批。', 'Another device already decided this request.');
   return code;
@@ -163,6 +167,8 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [selectedWorker, setSelectedWorker] = useState('');
   const enabledMembers = project.members.filter(item => item.enabled);
+  const reviewers = catalog.filter(agent => !agent.id.startsWith('api:') && agent.runtime === 'antigravity' &&
+    enabledMembers.some(member => member.deviceId === agent.id));
   const name = (id: string) => {
     const channel = channels.find(c => c.id === id);
     if (!channel) return environmentDisplayName(id, labels);
@@ -208,6 +214,19 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
     {project.context && <details className="collab-section collab-context"><summary>{t('项目上下文', 'Project context')}</summary><pre>{project.context}</pre></details>}
     <section className="collab-section">
       <h3>{t('执行设备', 'Workers')}</h3>
+      <label>{t('失败任务复查节点', 'Reviewer for failed tasks')}
+        <select value={project.reviewDeviceId || ''} disabled={busy || (!reviewers.length && !project.reviewDeviceId) ||
+          tasks.some(task => task.reviewOfTaskId && task.status === 'running')}
+          onChange={event => void commit('collab.configureReview', { projectId: project.id, reviewDeviceId: event.target.value || null })}>
+          <option value="">{t('手动检查', 'Review manually')}</option>
+          {project.reviewDeviceId && !reviewers.some(agent => agent.id === project.reviewDeviceId) &&
+            <option value={project.reviewDeviceId}>{name(project.reviewDeviceId)} · {availability(project.reviewDeviceId)}</option>}
+          {reviewers.map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.id}</option>)}
+        </select>
+      </label>
+      <p className="collab-help">{reviewers.length || project.reviewDeviceId
+        ? t('启用后，AGY 会检查本项目已有和后续的失败任务。确认可继续时，原任务会自动重试一次。', 'AGY reviews current and future failed tasks in this project. A retry verdict queues the original task once.')
+        : t('启用项目中的 Antigravity 节点后，可将失败任务交给它复查。', 'Enable an Antigravity worker in this project to review failed tasks.')}</p>
       {project.members.length > 0 && <ul className="collab-members">{project.members.map(item =>
         <li key={item.deviceId}><div>
           <strong>{name(item.deviceId)}</strong>
@@ -264,7 +283,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         </select></label>
         {!parallel && tasks.length > 0 && <label>{t('等待任务', 'Wait for task')}<select aria-label={t('等待任务', 'Wait for task')} name="dependency" defaultValue="" disabled={busy}>
           <option value="">{t('无前置任务', 'No prerequisite')}</option>
-          {tasks.map(task => <option key={task.id} value={task.id}>{task.title} · {statusLabels[task.status]}</option>)}
+          {tasks.filter(task => !task.reviewOfTaskId).map(task => <option key={task.id} value={task.id}>{task.title} · {statusLabels[task.status]}</option>)}
         </select></label>}
         <CollaborationFiles key={project.id} projectId={project.id} request={request} revision={revision}
           selected={fileIds} onSelect={setFileIds} language={t('zh-CN', 'en')} />
