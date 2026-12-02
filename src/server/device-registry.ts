@@ -34,6 +34,7 @@ export type PendingDevice = {
 
 export type ApprovedDevice = Omit<PendingDevice, 'requestId' | 'address' | 'requestedAt'> & {
   approvedAt: number;
+  accountEnrolled?: true;
   linkedFrom?: Pick<DeviceAuthProof, 'id' | 'publicKey'>;
 };
 
@@ -130,6 +131,19 @@ export class DeviceRegistry {
     this.state.pending = this.state.pending.filter((entry) => entry.role !== 'client' || entry.id !== device.id);
     this.persist();
     return true;
+  }
+
+  approveAccountClient(device: Pick<DeviceAuthProof, 'id' | 'publicKey'>, label: string) {
+    this.refresh();
+    const existing = this.state.approved.find(entry => entry.role === 'client' && entry.id === device.id);
+    if (existing) {
+      if (!this.isApproved('client', device)) throw new Error('device_identity_conflict');
+      return;
+    }
+    this.state.approved.push({ role: 'client', id: device.id, publicKey: device.publicKey,
+      label, approvedAt: Date.now(), accountEnrolled: true });
+    this.state.pending = this.state.pending.filter(entry => entry.role !== 'client' || entry.id !== device.id);
+    this.persist();
   }
 
   requestPairing({

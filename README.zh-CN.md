@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.8.0`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
+AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.8.1`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
 
-[安卓版配置、新功能与构建说明（`AIAnywhere-0.8.0.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
+[安卓版配置、新功能与构建说明（`AIAnywhere-0.8.1.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](docs/release-0.4.5.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
 
@@ -17,7 +17,7 @@ AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项�
   <img src="docs/assets/readme-hero.png" alt="AI Anywhere 可以通过手机浏览器或 Android 客户端跟进 Codex 与 Antigravity 任务、预览源文件并继续本地会话" width="100%">
 </p>
 
-AI Anywhere 是一个自托管的多 Agent 开发平台。已配对的设备可以在网页协作工作台上共享任务，把开发和审查分给不同机器上的 Codex 或 Antigravity。你也可以在手机上跟进任务、继续
+AI Anywhere 是一个自托管的多 Agent 开发平台。登录后可以在网页协作工作台上共享任务，把开发和审查分给不同机器上的 Codex 或 Antigravity。你也可以在手机上跟进任务、继续
 会话、发送图片、预览回复中链接的源文件并取回生成文件，同时不需要把个人电脑暴露到公网。Agent 运行时与
 项目文件留在当前选择的执行节点上，由你控制的小型转发服务提供远程会合点。
 
@@ -25,9 +25,9 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。已配对的设备可�
 
 ### 账号登录与多设备
 
-新建中继时，`scripts/relay.sh setup` 会启用团队账号。已有部署可在中继环境中设置 `BRIDGE_REQUIRE_ACCOUNT=1` 后重启。在已配对的控制端创建首个管理员用户名和密码，然后由管理员创建成员。每台新浏览器或手机先通过设备配对，再用自己的团队账号登录。密码至少 12 个字符。使用 HTTPS/WSS 对外提供服务。
+新建中继时，`scripts/relay.sh setup` 会启用团队账号。已有部署可在中继环境中设置 `BRIDGE_REQUIRE_ACCOUNT=1` 后重启。在中继主机运行 `./scripts/relay.sh init-owner admin` 创建首个管理员，终端会显示初始密码。管理员可以创建成员。新浏览器或手机打开中继地址后，直接输入团队账号和密码即可登录。密码至少 12 个字符。使用 HTTPS/WSS 对外提供服务。
 
-登录与已批准的设备密钥绑定。管理员可以查看成员和设备、禁用成员或撤销遗失设备。退出登录后当前设备需重新输入密码，撤销设备后还需重新配对。团队账号用于访问 AI Anywhere；Codex 和 Antigravity 的模型账号分别由执行节点管理。
+首次成功登录会自动登记本机的设备密钥。管理员可以查看成员和设备、禁用成员或撤销遗失设备。退出登录后当前设备需重新输入密码，被撤销的设备会断开，再次使用时需要重新验证账号密码。团队账号用于访问 AI Anywhere；Codex 和 Antigravity 的模型账号分别由执行节点管理。
 
 ### 多个 Agent 一起改
 
@@ -40,7 +40,7 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。已配对的设备可�
 ### 用两台设备接力开发
 
 1. 在两台机器上分别启动并批准连接器。Windows 在各自的 `connector.json` 里设置 `"collaborationRoots": ["D:\\work\\my-project"]`，Linux 使用 `BRIDGE_COLLAB_ROOTS=/srv/work/my-project`。填写真实存在且在连接器 `allowedRoots` 中的项目目录，然后重启连接器。每台设备可以使用不同路径。
-2. 在已配对浏览器登录并打开「协作工作台」，创建项目，写下共同目标。在项目中为参与设备填写本地目录并开启「空闲时自动领取下一项任务」。
+2. 在浏览器登录并打开「协作工作台」，创建项目，写下共同目标。在项目中为参与设备填写本地目录并开启「空闲时自动领取下一项任务」。
 3. 创建「实现功能」，指定 Codex。再创建「审查改动」，指定 Antigravity，并在「等待任务」选择「实现功能」。第二项会在第一项完成后自动领取并收到前置结果。独立任务可以并行，未指定设备的任务由符合条件的空闲节点领取。
 4. 在项目里上传要共用的 UTF-8 源文件、说明或补丁，创建任务时勾选需要的文件。每个文件最多 32 KiB，每项任务最多附加 64 KiB。源码库由各设备自行检出；任务会传递结果和运行时可提供的小补丁。需要跨设备检出同一版本时，在项目说明里记录仓库、分支和提交。
 
@@ -55,14 +55,14 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。已配对的设备可�
 
 ## Android 与网页端账号管理
 
-- **连接自托管中继。** 安装 APK 后，在 Android 端打开「更多操作 → 连接 → 扫码」，扫描自己的 HTTPS 中继生成的配对二维码。App 会从二维码填入中继地址。也可以手动填写中继地址并粘贴十分钟内有效的单次配对链接。[中继部署和配对](docs/deployment.zh-CN.md)
+- **连接自托管中继。** 安装 APK 后填写 HTTPS 中继地址，输入团队用户名和密码即可登录。[中继部署指南](docs/deployment.zh-CN.md)
 - **打开账号面板。** 选择要操作的电脑后，点 Android 顶部的「更多操作 → 账号」，或点网页版右上角独立的「账号」按钮。面板显示该电脑可用的账号和工作区，并读取 Codex 报告的当前工作区订阅。
 - **切换工作区或登录其他账号。** 同一账号下的个人工作区和 Business 工作区可以直接选择并确认。使用其他账号时，点「登录其他账号」，在 OpenAI 官方登录页面输入设备码。登录凭据由电脑上的 Codex 管理。
 - **让 Codex 桌面端应用选择。** 收到提示后点「重启 Codex」并确认。自动重启支持当前用户安装的 Windows 打包版 Codex，重启会中断正在运行的桌面任务。面板确认旧进程退出、新进程启动后才显示完成。自动重启不可用时，可以在电脑上手动退出并重新打开 Codex。
 
 账号管理需要使用本仓库的连接器，以及支持账号和设备码接口的 Codex 版本。
 
-`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.8.0.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次安装需单独扫码配对一次。
+`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.8.1.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次打开后即可使用团队账号登录。
 
 ## 功能与亮点
 
@@ -109,7 +109,7 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。已配对的设备可�
   [扩展使用说明](extension/README.zh-CN.md)与[开发方案](docs/browser-agent.zh-CN.md)。
 - **断线自动恢复**：浏览器、Relay 和连接器自动重连并重新同步，避免重复发送已接收的消息。
   切换网络后可以继续跟进原任务。
-- **确认每个端点**：浏览器通过十分钟单次链接配对，之后使用持久设备密钥；连接器还需密钥和所有者明确批准。
+- **确认每个端点**：浏览器首次验证团队账号密码，之后使用持久设备密钥；连接器还需密钥和所有者明确批准。
   浏览器与连接器之间的应用流量经过端到端加密，个人电脑只建立出站连接。
 
 ## 架构
@@ -146,7 +146,7 @@ Codex 节点通过 `codex app-server` 运行；Antigravity 节点（`BRIDGE_AGEN
 
 | 边界 | 当前防护 |
 | --- | --- |
-| 浏览器访问 | 单次配对后使用已批准的 Ed25519 设备身份；不存在共享浏览器登录 Token |
+| 浏览器访问 | 首次验证团队账号密码，之后使用已登记的 Ed25519 设备身份 |
 | 应用流量 | 浏览器和连接器之间使用经过身份验证的 X25519 交换与 XChaCha20-Poly1305 加密 |
 | 执行节点 | 只建立出站连接；Windows 凭据使用当前用户 DPAPI，Linux 服务使用权限为 0600 的环境文件和设备身份 |
 | 文件 | 受根目录限制的图片和有界文本/代码/Markdown 预览、绑定已批准设备和单个文件的可续传下载，以及隔离可视化 |
@@ -175,8 +175,7 @@ cd codex-anywhere-android
 ./scripts/relay.sh setup
 ```
 
-随后安装一个或多个连接器，用 `./scripts/relay.sh approve` 逐个批准，再通过
-`./scripts/relay.sh pair <公网地址>` 生成浏览器配对链接。[部署指南](docs/deployment.zh-CN.md)包含
+随后安装连接器，用 `./scripts/relay.sh approve` 逐个批准。在中继主机运行 `./scripts/relay.sh init-owner admin`，即可在公网 HTTPS 地址使用账号密码登录。[部署指南](docs/deployment.zh-CN.md)包含
 Windows/Desktop、Linux/ECS 无头模式、环境切换和日常维护命令。
 
 参考服务只监听 `127.0.0.1:3300`，不要直接把该端口暴露到公网。除非由入口代理、VPN 或隧道提供

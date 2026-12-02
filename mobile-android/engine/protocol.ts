@@ -232,6 +232,7 @@ function openRelay(target: URL, pairing: ReturnType<typeof parseBrowserPairingCr
   relayOrigin = target.origin;
   const currentSocket = new WebSocket('wss://' + target.host + '/ws');
   socket = currentSocket;
+  let directLogin = false;
   emit('status', { scope: 'relay', message: retrying ? '正在重新连接服务器…' : '连接中' });
   emitInventory();
   currentSocket.onmessage = event => {
@@ -239,6 +240,7 @@ function openRelay(target: URL, pairing: ReturnType<typeof parseBrowserPairingCr
     try {
       const message = JSON.parse(event.data);
       if (message.type === 'auth.challenge') {
+        directLogin = message.teamAuth?.directLogin === true;
         let proof = DEVICE_KEY_AUTH_CONTEXT;
         if (pairing) proof = createBrowserPairingProof({
           verifier: browserPairingVerifier(pairing.secret), challenge: message.challenge,
@@ -256,8 +258,11 @@ function openRelay(target: URL, pairing: ReturnType<typeof parseBrowserPairingCr
         relayAttempts = 0;
         if (message.teamAuth?.required && !message.teamAuth.account) {
           authenticated = false;
-          teamGate = message.teamAuth.configured ? 'team.login' : 'team.bootstrap';
-          emit('teamRequired', { setup: teamGate === 'team.bootstrap', connection });
+          directLogin = directLogin || message.teamAuth.directLogin === true;
+          const canBootstrap = message.teamAuth.canBootstrap === true ||
+            (!directLogin && message.teamAuth.canBootstrap === undefined);
+          teamGate = message.teamAuth.configured ? 'team.login' : canBootstrap ? 'team.bootstrap' : null;
+          emit('teamRequired', { setup: teamGate === 'team.bootstrap', setupPending: teamGate === null, connection });
           return;
         }
         authenticated = true;
@@ -281,14 +286,17 @@ function openRelay(target: URL, pairing: ReturnType<typeof parseBrowserPairingCr
     if (connection !== epoch || socket !== currentSocket) return;
     socket = null;
     clearChannel();
+    const loginAfterRevocation = event.code === 4403 && directLogin && authenticated;
     authenticated = false;
     onlineDevices.clear();
     devices = [];
     inventoryComplete = false;
-    relayRetryPending = relayRecoveryAllowed && relayAttempts < MAX_RELAY_ATTEMPTS && TRANSIENT_RELAY_CLOSE_CODES.has(event.code);
+    relayRetryPending = relayRecoveryAllowed && relayAttempts < MAX_RELAY_ATTEMPTS &&
+      (TRANSIENT_RELAY_CLOSE_CODES.has(event.code) || loginAfterRevocation);
     if (!relayRetryPending) relayRecoveryAllowed = false;
     emit('disconnected', {
       scope: 'relay', selectedDeviceId: route, code: event.code,
+      directLogin,
       retrying: relayRetryPending && foreground,
       message: relayRetryPending
         ? (foreground ? '服务器连接已断开，正在重新连接…' : '服务器连接已断开，返回应用后将重新连接')

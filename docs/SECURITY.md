@@ -10,7 +10,7 @@ Use the latest tagged release or current `main`, and keep the browser, relay, an
 revision. The protocol is strict and intentionally has no plaintext, missing-capability, or older-version
 fallback.
 
-Each relay serves one trusted development team. With BRIDGE_REQUIRE_ACCOUNT=1, approved controllers must also sign in. The first directly paired controller can create the owner. The owner provisions members and manages devices. Members share access to project files and the approved execution nodes. The private .team.json file beside the device registry stores salted scrypt password hashes and device bindings.
+Each relay serves one trusted development team. With BRIDGE_REQUIRE_ACCOUNT=1, new controllers register their signed device identities by signing in with valid team credentials. An operator can create the first owner on the relay host, or from a previously approved directly paired controller. The owner provisions members and manages devices. Members share access to project files and the approved execution nodes. The private .team.json file beside the device registry stores salted scrypt password hashes and device bindings.
 
 ## Desktop task isolation
 
@@ -43,8 +43,7 @@ The team workspace is shared by the authorized controllers on the relay. The rel
   snapshot containing device IDs, roles, connection counts, and last connected/seen timestamps. The
   activity snapshot contains no keys, IP addresses, or content and has no public query endpoint. Only
   the Relay writes activity, separately from administrator approvals and revocations.
-- A browser enrolls through a ten-minute, single-use pairing link, then authenticates with its approved
-  Ed25519 key. There is no shared browser token or recovery login.
+- A browser signs in over HTTPS on first use. The relay remembers the approved Ed25519 identity. In pairing-only mode an operator provides a ten-minute, single-use link.
 - Every connector needs its connector-only secret and a separately administrator-approved Ed25519
   identity. Windows protects both connector credentials with current-user DPAPI. The Linux installer uses
   a mode-0600 systemd environment file and a mode-0600 identity under the service account.

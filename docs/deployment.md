@@ -199,19 +199,16 @@ journalctl -u aianywhere-connector -n 50 --no-pager
 
 ## 3. Approve the connector and pair a browser
 
-After each connector attempts its first connection, return to the relay host. Run `approve` once for every
-new connector route, then pair the browser:
+Each new execution node needs operator approval. On the relay host, approve the connector and initialize the owner account once.
 
 ```bash
 ./scripts/relay.sh approve
-./scripts/relay.sh pair https://codex.example.com
+./scripts/relay.sh init-owner admin
 ```
 
-`approve` shows pending endpoints and asks before trusting the selected connector. A second connector is
-never trusted automatically. `pair` prints a
-ten-minute, single-use browser link and QR code. Replace the example address with the real Web URL.
+Open the HTTPS relay URL in your browser or Android app and enter the username and password. A successful sign-in registers the new device. To add a member, open **Team account** while signed in as the owner.
 
-A camera is optional: open or paste the link, or upload a QR screenshot on the pairing page. QR decoding
+**Pairing-only deployments.** If team accounts are disabled, run `./scripts/relay.sh pair https://codex.example.com` to issue a single-use link. A camera is optional: open or paste the link, or upload a QR screenshot on the pairing page. QR decoding
 stays in the browser. After pairing, that browser profile reconnects with its own approved device key;
 there is no shared browser token or recovery login.
 

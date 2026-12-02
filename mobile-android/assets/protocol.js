@@ -4488,6 +4488,7 @@ directional-keys`),
     relayOrigin = target.origin;
     const currentSocket = new WebSocket("wss://" + target.host + "/ws");
     socket = currentSocket;
+    let directLogin = false;
     emit("status", { scope: "relay", message: retrying ? "\u6B63\u5728\u91CD\u65B0\u8FDE\u63A5\u670D\u52A1\u5668\u2026" : "\u8FDE\u63A5\u4E2D" });
     emitInventory();
     currentSocket.onmessage = (event) => {
@@ -4495,6 +4496,7 @@ directional-keys`),
       try {
         const message = JSON.parse(event.data);
         if (message.type === "auth.challenge") {
+          directLogin = message.teamAuth?.directLogin === true;
           let proof = DEVICE_KEY_AUTH_CONTEXT;
           if (pairing) proof = createBrowserPairingProof({
             verifier: browserPairingVerifier(pairing.secret),
@@ -4516,8 +4518,10 @@ directional-keys`),
           relayAttempts = 0;
           if (message.teamAuth?.required && !message.teamAuth.account) {
             authenticated = false;
-            teamGate = message.teamAuth.configured ? "team.login" : "team.bootstrap";
-            emit("teamRequired", { setup: teamGate === "team.bootstrap", connection });
+            directLogin = directLogin || message.teamAuth.directLogin === true;
+            const canBootstrap = message.teamAuth.canBootstrap === true || !directLogin && message.teamAuth.canBootstrap === void 0;
+            teamGate = message.teamAuth.configured ? "team.login" : canBootstrap ? "team.bootstrap" : null;
+            emit("teamRequired", { setup: teamGate === "team.bootstrap", setupPending: teamGate === null, connection });
             return;
           }
           authenticated = true;
@@ -4541,16 +4545,18 @@ directional-keys`),
       if (connection !== epoch || socket !== currentSocket) return;
       socket = null;
       clearChannel();
+      const loginAfterRevocation = event.code === 4403 && directLogin && authenticated;
       authenticated = false;
       onlineDevices.clear();
       devices = [];
       inventoryComplete = false;
-      relayRetryPending = relayRecoveryAllowed && relayAttempts < MAX_RELAY_ATTEMPTS && TRANSIENT_RELAY_CLOSE_CODES.has(event.code);
+      relayRetryPending = relayRecoveryAllowed && relayAttempts < MAX_RELAY_ATTEMPTS && (TRANSIENT_RELAY_CLOSE_CODES.has(event.code) || loginAfterRevocation);
       if (!relayRetryPending) relayRecoveryAllowed = false;
       emit("disconnected", {
         scope: "relay",
         selectedDeviceId: route,
         code: event.code,
+        directLogin,
         retrying: relayRetryPending && foreground,
         message: relayRetryPending ? foreground ? "\u670D\u52A1\u5668\u8FDE\u63A5\u5DF2\u65AD\u5F00\uFF0C\u6B63\u5728\u91CD\u65B0\u8FDE\u63A5\u2026" : "\u670D\u52A1\u5668\u8FDE\u63A5\u5DF2\u65AD\u5F00\uFF0C\u8FD4\u56DE\u5E94\u7528\u540E\u5C06\u91CD\u65B0\u8FDE\u63A5" : "\u670D\u52A1\u5668\u8FDE\u63A5\u5DF2\u65AD\u5F00\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\uFF1B\u672A\u786E\u8BA4\u7684\u6D88\u606F\u4E0D\u4F1A\u81EA\u52A8\u91CD\u53D1"
       });

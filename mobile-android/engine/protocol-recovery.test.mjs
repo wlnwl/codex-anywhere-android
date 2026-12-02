@@ -151,6 +151,44 @@ test('an empty team offers setup and sends the owner credentials only on user su
   assert.equal(ws.frames.at(-1).action,'team.bootstrap');
 });
 
+test('new phones sign in with a signed device key and password, without a pairing credential',()=>{
+  const h=harness();
+  h.context.connect('https://relay.invalid/','');
+  const ws=h.sockets[0], teamAuth={required:true,directLogin:true,configured:true,canBootstrap:false};
+  ws.server({type:'auth.challenge',challenge:'fresh',protocol:{version:1},teamAuth});
+  assert.equal(ws.frames[0].type,'auth.device');
+  assert.equal(ws.frames[0].pairingId,undefined);
+  ws.server({type:'auth.ok',teamAuth:{...teamAuth,account:null},devices:[],environments:[]});
+  const prompt=h.events.at(-1);
+  assert.equal(prompt.type,'teamRequired');assert.equal(prompt.setupPending,false);
+  h.context.teamSignIn(prompt.connection,'morgan','sample direct password');
+  const login=ws.frames.at(-1);assert.equal(login.action,'team.login');
+  ws.server({type:'relay.response',requestId:login.requestId,ok:true});
+  const resumed=h.sockets[1];
+  resumed.server({type:'auth.challenge',challenge:'next',protocol:{version:1},teamAuth});
+  assert.equal(resumed.frames[0].type,'auth.device');assert.equal(resumed.frames.length,1);
+  resumed.server({type:'auth.ok',teamAuth:{...teamAuth,account:{username:'morgan'}},...h.devices()});
+  assert.ok(h.events.some(e=>e.type==='authenticated'&&e.teamAccount==='morgan'));
+  resumed.close(4403);h.advance(500);
+  const revoked=h.sockets[2];assert.ok(revoked);
+  revoked.server({type:'auth.challenge',challenge:'again',protocol:{version:1},teamAuth});
+  revoked.server({type:'auth.ok',teamAuth:{...teamAuth,account:null},devices:[]});
+  assert.equal(h.events.at(-1).type,'teamRequired');assert.equal(revoked.frames.length,1);
+  assert.equal(JSON.stringify(h.events).includes('sample direct password'),false);
+});
+
+test('only trusted devices may offer owner setup on a new direct-login relay',()=>{
+  for (const canBootstrap of [false,true]) {
+    const h=harness();h.context.connect('https://relay.invalid/','');
+    const ws=h.sockets[0];
+    ws.server({type:'auth.ok',teamAuth:{required:true,configured:false,directLogin:true,canBootstrap,account:null}});
+    const prompt=h.events.at(-1);assert.equal(prompt.type,'teamRequired');
+    assert.equal(prompt.setup,canBootstrap);assert.equal(prompt.setupPending,!canBootstrap);
+    h.context.teamSignIn(prompt.connection,'owner','sample owner password');
+    assert.equal(ws.frames.at(-1)?.action,canBootstrap?'team.bootstrap':undefined);
+  }
+});
+
 test('failed handshakes retry at most three times, even with repeated online presence',()=>{
   const h=harness(),ws=h.connect();h.context.selectDevice('pc');
   h.channels[0].fail();h.advance(500);assert.equal(h.channels.length,2);

@@ -182,19 +182,16 @@ journalctl -u aianywhere-connector -n 50 --no-pager
 
 ## 3. 批准连接器并配对浏览器
 
-每个连接器首次尝试连接后，回到转发主机。每个新连接器路由都要分别执行一次 `approve`，然后再配对
-浏览器：
+每个新执行节点都需要批准。回到中继主机批准连接器，并在首次部署时创建管理员。
 
 ```bash
 ./scripts/relay.sh approve
-./scripts/relay.sh pair https://codex.example.com
+./scripts/relay.sh init-owner admin
 ```
 
-`approve` 会列出待批准端点，并在信任所选连接器前要求确认；第二个连接器不会被自动信任。`pair` 会
-输出十分钟有效、只能使用一次的
-浏览器链接和二维码。请把示例地址替换成真实 Web 地址。
+在网页或安卓客户端打开 HTTPS 中继地址，输入用户名和密码。首次登录会自动登记设备。管理员可在「团队账号」中添加成员。
 
-摄像头不是必需条件：可以直接打开或粘贴链接，也可以在配对页面上传二维码截图；二维码只在浏览器
+**仅配对部署。** 关闭团队账号时，运行 `./scripts/relay.sh pair https://codex.example.com` 获取单次链接。可以直接打开，也可上传二维码截图；二维码只在浏览器
 本地解析。配对完成后，该浏览器配置使用自己的已批准设备密钥重连，不存在共享浏览器 Token 或恢复
 登录。
 

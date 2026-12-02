@@ -215,6 +215,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const [pairingInput, setPairingInput] = useState(initialPairingInput || '');
   const [pairingError, setPairingError] = useState('');
   const [pairingDialogOpen, setPairingDialogOpen] = useState(initialPairingInput !== null);
+  const [relayUsesPairing, setRelayUsesPairing] = useState(false);
   const initialEnvironmentIdRef = useRef(loadSelectedEnvironmentId());
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentIdRef.current);
   const [environmentIds, setEnvironmentIds] = useState(() => mergeKnownEnvironmentIds(
@@ -230,9 +231,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     return isTemporaryProjectPath(stored) ? '' : stored;
   });
   const [authenticated, setAuthenticated] = useState(false);
-  const [initialBootstrapPending, setInitialBootstrapPending] = useState(() => (
-    hasApprovedBrowserDevice() && initialPairingInput === null
-  ));
+  const [initialBootstrapPending, setInitialBootstrapPending] = useState(initialPairingInput === null);
   const [sessionsInitialized, setSessionsInitialized] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [online, setOnline] = useState(false);
@@ -730,8 +729,10 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       setRelayOnline(true);
       setSupportsCollaboration(message.collaboration === true);
       setCollaborationRevision(revision => revision + 1);
-      approvedDeviceRef.current = true;
-      markBrowserDeviceApproved();
+      if (!message.teamAuth?.directLogin || message.teamAuth.account || message.teamAuth.canBootstrap) {
+        approvedDeviceRef.current = true;
+        markBrowserDeviceApproved();
+      }
       pairingCredentialRef.current = null;
       setPairingCredential(null);
       if (pairingTimeoutRef.current) clearTimeout(pairingTimeoutRef.current);
@@ -1063,20 +1064,15 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     setPairingDialogOpen(keepDialogOpen);
     setStatusText(error || t('已取消配对，可以重新输入', 'Pairing cancelled. You can enter another code.'));
     // Closing an unsubmitted link must not discard an existing device approval.
-    if (!keepDialogOpen && hasApprovedBrowserDevice()) {
-      approvedDeviceRef.current = true;
+    if (!keepDialogOpen) {
+      approvedDeviceRef.current = hasApprovedBrowserDevice();
       reconnectWantedRef.current = true;
       scheduleReconnectRef.current(true);
     }
   }, [clearPendingPairing, clearReconnectTimer, finishInitialBootstrap, rejectPendingRequests]);
 
-  const hasAuthenticationMaterial = useCallback(() => (
-    approvedDeviceRef.current
-    || Boolean(pairingCredentialRef.current)
-  ), []);
-
   const openSocket = useCallback((replaceExisting = false) => {
-    if (!reconnectWantedRef.current || !hasAuthenticationMaterial()) return;
+    if (!reconnectWantedRef.current) return;
     if (navigator.onLine === false) {
       setConnecting(false);
       setOnline(false);
@@ -1120,6 +1116,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         const message = JSON.parse(String(incoming.data)) as BridgeMessage;
         if (message.type === 'auth.challenge') {
           const protocol = requireCurrentProtocol(message.protocol);
+          setRelayUsesPairing(!message.teamAuth?.directLogin);
           const challenge = String(message.challenge || '');
           const pairing = pairingCredentialRef.current;
           if (pairing) {
@@ -1136,14 +1133,14 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
             sendWebSocketFrame(socket, {
               type: 'auth.enroll', role: 'client', pairingId: pairing.id, proof, device, protocol,
             });
-          } else if (approvedDeviceRef.current) {
+          } else if (approvedDeviceRef.current || message.teamAuth?.directLogin) {
             authAttemptModeRef.current = 'device';
             const device = createBrowserDeviceProof({
               challenge, role: 'client', authProof: DEVICE_KEY_AUTH_CONTEXT,
             });
             sendWebSocketFrame(socket, { type: 'auth.device', role: 'client', device, protocol });
           } else {
-            socket.close(4406, 'pairing required');
+            socket.close(4401, 'pairing required');
           }
           return;
         }
@@ -1188,6 +1185,12 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       ownedTurnThreadIdRef.current = null;
       updateExecution({ running: false, ownedTurnThreadId: null });
       if (!replayPending) rejectPendingRequests(t('连接已断开', 'Connection closed'));
+      if (event.code === 4401) {
+        reconnectWantedRef.current = false;
+        finishInitialBootstrap();
+        setStatusText(t('等待配对', 'Awaiting pairing'));
+        return;
+      }
       if (event.code === 4003) {
         reconnectWantedRef.current = false;
         finishInitialBootstrap();
@@ -1234,12 +1237,12 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       if (socketRef.current === socket) setStatusText(t('连接失败', 'Connection failed'));
     });
   }, [
-    clearReconnectTimer, finishInitialBootstrap, hasAuthenticationMaterial,
+    clearReconnectTimer, finishInitialBootstrap,
     rejectPendingRequests, stopPairing, updateExecution,
   ]);
 
   const scheduleReconnect = useCallback((immediate = false) => {
-    if (!reconnectWantedRef.current || !hasAuthenticationMaterial()) return;
+    if (!reconnectWantedRef.current) return;
     clearReconnectTimer();
     if (navigator.onLine === false) {
       setConnecting(false);
@@ -1260,7 +1263,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       reconnectTimerRef.current = null;
       openSocket(true);
     }, delay);
-  }, [clearReconnectTimer, hasAuthenticationMaterial, openSocket]);
+  }, [clearReconnectTimer, openSocket]);
 
   useEffect(() => { scheduleReconnectRef.current = scheduleReconnect; }, [scheduleReconnect]);
 
@@ -1300,7 +1303,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   }, [stopPairing]);
 
   useEffect(() => {
-    reconnectWantedRef.current = hasAuthenticationMaterial();
+    reconnectWantedRef.current = initialPairingInput === null;
     if (reconnectWantedRef.current) scheduleReconnect(true);
 
     const reconnectNow = () => {
@@ -1357,7 +1360,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
       socket?.close(1000, 'page closed');
       rejectPendingRequests(t('页面已关闭', 'Page closed'));
     };
-  }, [clearReconnectTimer, hasAuthenticationMaterial, rejectPendingRequests, scheduleReconnect]);
+  }, [clearReconnectTimer, initialPairingInput, rejectPendingRequests, scheduleReconnect]);
 
   useEffect(() => {
     const heartbeat = setInterval(() => {
@@ -2404,12 +2407,15 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     title: authenticated ? String(sessions.find((session) => session.id === threadId)?.title || '').slice(0, 160) : '',
     online: authenticated && online }, authenticated);
 
-  if (initialBootstrapPending && !pairingDialogOpen) return <StartupScreen status={statusText} />;
+  if (!pairingDialogOpen && (initialBootstrapPending || (!authenticated && !teamAuth && !relayUsesPairing))) {
+    return <StartupScreen status={statusText} />;
+  }
 
   if (teamAuth?.required && !authenticated && !pairingDialogOpen) {
     if (teamAuth.account) return <StartupScreen status={statusText} />;
     return <Suspense fallback={<StartupScreen status={statusText} />}>
-      <TeamLogin configured={teamAuth.configured} request={requestCollaboration} online={relayOnline} />
+      <TeamLogin configured={teamAuth.configured} canBootstrap={teamAuth.canBootstrap ?? !teamAuth.directLogin}
+        request={requestCollaboration} online={relayOnline} onSignedIn={() => openSocket(true)} />
     </Suspense>;
   }
 

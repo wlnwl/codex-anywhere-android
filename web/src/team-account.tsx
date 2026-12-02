@@ -4,12 +4,18 @@ import { AppearanceToggle } from './appearance-toggle';
 import './team-account.css';
 
 export type TeamSession = { id: string; username: string; role: 'owner' | 'member' };
-export type TeamAuth = { required: true; configured: boolean; account: TeamSession | null };
+export type TeamAuth = { required: true; configured: boolean; account: TeamSession | null; directLogin?: boolean; canBootstrap?: boolean };
 type Member = TeamSession & { enabled: boolean; createdAt: number };
 type Device = { deviceId: string; label: string; accountId: string; boundAt: number };
 type Overview = { accounts: Member[]; devices: Device[] };
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 type Confirm = { kind: 'disable' | 'revoke'; id: string; label: string };
+
+function secureAccountTransport() {
+  return window.isSecureContext && (location.protocol === 'https:' || (location.protocol === 'http:' &&
+    (location.hostname === 'localhost' || location.hostname.endsWith('.localhost') ||
+      location.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(location.hostname))));
+}
 
 const teamAccess = t('团队成员可使用此中继的所有执行设备，并查看共享项目、任务和文件。',
   'Team members can use every worker on this relay and view shared projects, tasks and files.');
@@ -46,13 +52,16 @@ function PasswordInput({ creating, current = false }: { creating: boolean; curre
   </label>;
 }
 
-export function TeamLogin({ configured, request, online }: { configured: boolean; request: Request; online: boolean }) {
+export function TeamLogin({ configured, canBootstrap, request, online, onSignedIn }: {
+  configured: boolean; canBootstrap: boolean; request: Request; online: boolean; onSignedIn: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const secure = window.isSecureContext === true;
+  const secure = secureAccountTransport();
+  const awaitingOwner = !configured && !canBootstrap;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!online || busy || !secure) return;
+    if (!online || busy || !secure || awaitingOwner) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     setBusy(true);
@@ -60,26 +69,31 @@ export function TeamLogin({ configured, request, online }: { configured: boolean
     try {
       await request(configured ? 'team.login' : 'team.bootstrap', { username: data.get('username'), password: data.get('password') });
       form.reset();
-      window.location.reload();
+      onSignedIn();
+      setBusy(false);
     } catch (reason) { setError(friendlyError(reason)); setBusy(false); }
   }
   return <main className="login-shell">
     <div className="login-appearance"><AppearanceToggle /></div>
     <section className="login-card team-login-card">
       <div className="brand-mark">A</div>
-      <h1>{configured ? t('登录 AI Anywhere', 'Sign in to AI Anywhere') : t('建立团队管理员', 'Create the team owner')}</h1>
-      <p className="login-copy">{configured
-        ? t('此设备已配对。登录后，此浏览器将记住你的团队账号。', 'This device is paired. Signing in remembers your team account in this browser.')
+      <h1>{awaitingOwner ? t('等待管理员初始化', 'Waiting for owner setup')
+        : configured ? t('登录 AI Anywhere', 'Sign in to AI Anywhere') : t('建立团队管理员', 'Create the team owner')}</h1>
+      <p className="login-copy">{awaitingOwner
+        ? t('请让服务器管理员建立首个团队账号，然后刷新页面登录。', 'Ask your server administrator to create the first team account, then refresh to sign in.')
+        : configured ? t('使用团队账号和密码登录。此浏览器会记住你的登录状态。', 'Enter your team username and password. This browser will remember your sign-in.')
         : t('此设备已配对。为团队创建第一个账号，用于管理成员和设备。', 'This device is paired. Create the first account to manage team members and devices.')}</p>
+      {awaitingOwner && <p><code>./scripts/relay.sh init-owner admin</code></p>}
       <p className="login-copy">{teamAccess}</p>
-      <form onSubmit={submit} className="team-fields">
+      {awaitingOwner ? <button type="button" className="pair-device-button" onClick={() => window.location.reload()}>
+        {t('刷新登录页', 'Refresh sign-in page')}</button> : <form onSubmit={submit} className="team-fields">
         <UsernameInput creating={!configured} />
         <PasswordInput creating={!configured} />
         {!configured && <small>{usernameHint} {passwordHint}</small>}
         <button type="submit" className="pair-device-button" disabled={busy || !online || !secure}>
           {configured ? t('登录', 'Sign in') : t('创建管理员账号', 'Create owner account')}
         </button>
-      </form>
+      </form>}
       {(!secure || !online || error) && <p role="alert" className="team-message">
         {!secure ? t('请通过 HTTPS 地址登录。', 'Open the HTTPS address to sign in.')
           : !online ? t('正在重新连接中继…', 'Reconnecting to relay…') : error}
@@ -110,7 +124,7 @@ export function TeamSettings({ account, currentDevice, request, onClose }: {
     return () => { live = false; };
   }, [request]);
   async function mutate(action: string, payload: Record<string, unknown>, message = '', form?: HTMLFormElement) {
-    if (busy || !window.isSecureContext) return;
+    if (busy || !secureAccountTransport()) return;
     setBusy(true); setError(''); setNotice('');
     try {
       await request(action, payload);
@@ -180,7 +194,7 @@ export function TeamSettings({ account, currentDevice, request, onClose }: {
       </section>
       {confirm && <section className="team-confirm" role="group">
         <p>{confirm.kind === 'disable' ? t(`停用「${confirm.label}」并注销该成员的所有设备？`, `Disable ${confirm.label} and sign out all its devices?`)
-          : t(`撤销「${confirm.label}」的配对？该设备需要重新配对并登录。`, `Revoke pairing for ${confirm.label}? The device will need to pair and sign in again.`)}</p>
+          : t(`撤销「${confirm.label}」的登录授权？该设备将退出团队账号。`, `Revoke access for ${confirm.label}? This device will be signed out of the team account.`)}</p>
         <button type="button" disabled={busy} onClick={() => void (confirm.kind === 'disable'
           ? mutate('team.setEnabled',{accountId:confirm.id,enabled:false})
           : mutate('team.revokeDevice',{deviceId:confirm.id}))}>{t('确认', 'Confirm')}</button>

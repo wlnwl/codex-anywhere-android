@@ -75,6 +75,7 @@ Usage: ./scripts/relay.sh <command>
   token              Print the connector token for local connector installation
   approve            Review and approve a pending connector
   pending            List pending devices
+  init-owner <name>  Create the first team owner and display a generated initial password
   pair <public-url>  Create a ten-minute, single-use browser pairing link
   devices [--json]   List approved devices with connection activity
   rename <id> <name> Rename a connector without changing its ID or pairing
@@ -98,7 +99,7 @@ case "$command_name" in
     ensure_environment
     docker compose up -d --build
     wait_for_health
-    printf 'Next: install the local connector, then run ./scripts/relay.sh approve and ./scripts/relay.sh pair <public-url>.\n'
+    printf 'For team sign-in, run ./scripts/relay.sh init-owner <name>. Install your connector and run ./scripts/relay.sh approve.\n'
     ;;
   status)
     [ "$#" -eq 0 ] || die 'status does not accept arguments.'
@@ -120,6 +121,10 @@ case "$command_name" in
   pending)
     [ "$#" -eq 0 ] || die 'pending does not accept arguments.'
     run_admin list
+    ;;
+  init-owner)
+    [ "$#" -eq 1 ] || die 'Usage: ./scripts/relay.sh init-owner <username>'
+    run_admin init-owner "$1"
     ;;
   pair)
     [ "$#" -eq 1 ] || die 'Usage: ./scripts/relay.sh pair https://codex.example.com'

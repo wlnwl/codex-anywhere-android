@@ -459,12 +459,12 @@ public class MainActivity extends Activity {
        historyMessages=new ArrayList<>();historySignature="";historyLoaded=false;
        sessionCatalog=new JSONArray();thread="";conversationTitle="";streamText="";streamTurnId="";
        draft.setText("");showNoConversation();
-       showTeamLogin(e.optBoolean("setup"),e.getInt("connection"));return;
+       showTeamLogin(e.optBoolean("setup"),e.optBoolean("setupPending"),e.getInt("connection"));return;
      }
      if(type.equals("teamError")&&isCurrentRelay(e)) {
        String error=e.optString("message");
        String detail="请检查连接后重试。";
-       if(error.equals("invalid_credentials"))detail="用户名或密码有误，或账号已停用。";
+       if(error.equals("invalid_credentials")||error.equals("authentication_failed"))detail="用户名或密码有误，或账号已停用。";
        if(error.equals("invalid_username"))detail="用户名应有 3–48 个字，只能包含字母、数字、点、下划线或横线。";
        if(error.equals("invalid_password"))detail="密码长度应为 12–256 个字符。";
        if(error.contains("limit"))detail="尝试次数过多，请稍后重试。";
@@ -793,7 +793,7 @@ public class MainActivity extends Activity {
    deviceSheet=sheet.dialog;
    JSONArray devices=inventory==null?new JSONArray():inventory;
    if(devices.length()==0) {
-     sheet.content.addView(popupUi.label(relayAuthenticated?"尚未发现在线设备\n请确认电脑连接器已启动。":"手机尚未连接中继\n已配对时可直接重新连接。"));
+     sheet.content.addView(popupUi.label(relayAuthenticated?"尚未发现在线设备\n请确认电脑连接器已启动。":"手机尚未连接中继\n请连接团队服务器。"));
      sheet.setSecondary("取消",sheet::dismiss);
      sheet.setPrimary("配置连接",()->{sheet.dismiss();connection();});
      sheet.show();return;
@@ -1560,9 +1560,10 @@ public class MainActivity extends Activity {
 
  String connectionError(JSONObject event) {
    int code=event.optInt("code");
+   if(code==4403&&event.optBoolean("directLogin"))return "此设备的登录已失效，请重新登录团队账号。";
    if(code==4003)return "配对链接无效、已使用或已过期，请重新扫码。";
    if(code==4403||code==4407)return "这台手机尚未授权，请扫码完成配对。";
-   if(code==4429)return "尝试次数过多，请稍后使用新链接重试。";
+   if(code==4429)return "尝试次数过多，请稍后重试。";
    if(code==4001)return "连接超时，请检查网络后重试。";
    return event.optString("message","连接失败，请检查网络和服务器地址。");
  }
@@ -1571,8 +1572,17 @@ public class MainActivity extends Activity {
    if(teamDialog!=null){DialogUi.Sheet previous=teamDialog;teamDialog=null;previous.dismiss();}
  }
 
- void showTeamLogin(boolean setup,int connection) {
+ void showTeamLogin(boolean setup,boolean setupPending,int connection) {
    dismissTeamDialog();
+   if(setupPending) {
+     DialogUi.Sheet sheet=popupUi.create("团队账号","等待管理员设置",relayOrigin(server));
+     teamDialog=sheet;
+     sheet.content.addView(popupUi.label("此服务器还没有管理员账号。服务器管理员完成初始化后，点「重新连接」登录。"));
+     sheet.setSecondary("取消",sheet::dismiss);
+     sheet.setPrimary("重新连接",()->{dismissTeamDialog();js("connect("+JSONObject.quote(server)+", '')");});
+     sheet.dialog.setOnDismissListener(ignored->{if(teamDialog==sheet){teamDialog=null;js("cancelConnection()");}});
+     notice("等待管理员设置");sheet.show();return;
+   }
    String title=setup?"设置首个团队管理员":"登录团队账号";
    DialogUi.Sheet sheet=popupUi.create("AI Anywhere",title,relayOrigin(server));
    teamDialog=sheet;
@@ -1615,7 +1625,7 @@ public class MainActivity extends Activity {
 
  void connection() {
    if(connectionDialog!=null&&connectionDialog.dialog.isShowing())return;
-   DialogUi.Sheet sheet=popupUi.create("连接设置", "连接你的电脑", "已配对的手机可直接连接；首次使用请扫码配对。");
+   DialogUi.Sheet sheet=popupUi.create("连接设置", "连接团队服务器", "核对服务器地址后，使用团队用户名和密码登录。");
    connectionDialog=sheet;
    final boolean[] completed={false};
    completeConnection=()->{completed[0]=true;connectionBusy=false;connectionAttempt++;scannedPair="";connectionServerDraft="";connectionPairDraft="";sheet.dismiss();};
@@ -1623,18 +1633,25 @@ public class MainActivity extends Activity {
    EditText url=popupUi.field("https://example.com:8443/",connectionServerDraft.isEmpty()?server:connectionServerDraft,false);
    url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
    sheet.content.addView(url);
-   sheet.content.addView(popupUi.actionLink("扫码配对", "扫描电脑提供的二维码，自动填入配对信息。",()->{
+   LinearLayout legacyPairing=new LinearLayout(this);
+   legacyPairing.setOrientation(LinearLayout.VERTICAL);
+   boolean showPairing=!connectionPairDraft.isEmpty()||!scannedPair.isEmpty();
+   legacyPairing.setVisibility(showPairing?View.VISIBLE:View.GONE);
+   View legacyLink=popupUi.actionLink("使用配对链接","适用于仅支持配对的旧版中继。",()->legacyPairing.setVisibility(View.VISIBLE));
+   if(!showPairing)sheet.content.addView(legacyLink);
+   sheet.content.addView(legacyPairing);
+   legacyPairing.addView(popupUi.actionLink("扫码配对", "扫描电脑提供的二维码，自动填入配对信息。",()->{
      connectionServerDraft=url.getText().toString().trim();connectionPairDraft="";
      scannedPair="";sheet.dismiss();
      startActivityForResult(new Intent(this,ScanActivity.class),88);
    }));
-   sheet.content.addView(popupUi.label("或粘贴配对链接"));
-   EditText pair=popupUi.field("粘贴完整链接，已配对可留空",connectionPairDraft.isEmpty()?scannedPair:connectionPairDraft,true);
+   legacyPairing.addView(popupUi.label("或粘贴配对链接"));
+   EditText pair=popupUi.field("粘贴完整配对链接",connectionPairDraft.isEmpty()?scannedPair:connectionPairDraft,true);
    pair.setMaxLines(3);
    pair.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-   sheet.content.addView(pair);
+   legacyPairing.addView(pair);
    sheet.setSecondary("取消",sheet::dismiss);
-   sheet.setPrimary("连接电脑",()->{
+   sheet.setPrimary("连接",()->{
      if(connectionBusy)return;
      String target=url.getText().toString().trim(),credential=pair.getText().toString().trim();
      android.net.Uri uri;

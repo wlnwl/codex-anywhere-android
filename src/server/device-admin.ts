@@ -1,9 +1,12 @@
 import { stdin, stdout } from 'node:process';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import QRCode from 'qrcode';
 import { DeviceRegistry, type ApprovedDevice, type PendingDevice } from './device-registry.js';
+import { TeamAccounts } from './team-accounts.js';
 import { browserPairingFragment } from '../shared/pairing-auth.js';
 import { activityForDevice, activityIsCurrent, deviceActivityPath, readDeviceActivity, type DeviceActivitySnapshot } from './device-activity.js';
 
@@ -144,6 +147,21 @@ export async function runDeviceAdmin(options: DeviceAdminOptions = {}) {
     || new DeviceRegistry(resolveDeviceAdminRegistryPath(
       registryPath || process.env.BRIDGE_DEVICE_REGISTRY_FILE,
     ));
+  if (args[0] === 'init-owner') {
+    if (!registry.filePath || !args[1] || args.length > 3 || (args[2] && args[2] !== '--password-stdin')) {
+      throw new Error('Usage: device-admin.js init-owner <username> [--password-stdin]');
+    }
+    const supplied = args[2] === '--password-stdin';
+    if (supplied && stdin.isTTY) throw new Error('Pipe the password through standard input.');
+    const password = supplied ? readFileSync(0, 'utf8').replace(/\r?\n$/, '') : randomBytes(24).toString('base64url');
+    const team = new TeamAccounts(registry.filePath + '.team.json');
+    const owner = await team.createOwner(args[1], password);
+    const message = (isChinese ? '管理员账号 ' : 'Owner account ') + owner.username + '\n';
+    const output = message + (supplied ? '' : (isChinese ? '初始密码 ' : 'Initial password ') + password + '\n');
+    if (io) io.write(output);
+    else stdout.write(output);
+    return 'owner-created';
+  }
   const readline = io ? null : createInterface({ input: stdin, output: stdout });
   const operator = io || {
     question: (prompt: string) => readline!.question(prompt),

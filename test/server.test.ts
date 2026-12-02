@@ -29,6 +29,8 @@ test('required team login gates inventory, direct routes and team administration
   const url = 'ws://127.0.0.1:' + address.port + '/ws';
   const pair = (identity = createDeviceIdentity()) =>
     authenticateSocket({ url, role: 'client', registry: relay.deviceRegistry, identity });
+  const direct = (identity = createDeviceIdentity()) =>
+    authenticateSocket({ url, role: 'client', registry: relay.deviceRegistry, identity, preapprove: false });
   const connector = await authenticateSocket({ url, role: 'connector', registry: relay.deviceRegistry, deviceId: 'workstation', token: TOKEN });
   let seq = 0;
   function waitMessage(socket: WebSocket, predicate: (frame: any) => boolean) {
@@ -47,8 +49,14 @@ test('required team login gates inventory, direct routes and team administration
     return result;
   }
   const first = await pair();
-  const locked = await pair();
-  assert.deepEqual(first.auth.teamAuth, {required:true, configured:false, account:null});
+  const locked = await direct();
+  assert.deepEqual(locked.teamAuthOffer, {required:true, configured:false, directLogin:true});
+  assert.deepEqual(first.auth.teamAuth, {required:true, configured:false, directLogin:true, canBootstrap:true, account:null});
+  assert.deepEqual(locked.auth.teamAuth, {...first.auth.teamAuth,canBootstrap:false});
+  assert.equal(locked.auth.collaboration, false);
+  assert.equal(relay.clients.has(locked.auth.clientId), false);
+  assert.equal((await req(locked.socket, 'team.bootstrap', {username:'intruder', password:'test passphrase only'})).error, 'account_forbidden');
+  assert.equal(relay.deviceRegistry.isApproved('client', locked.identity), false);
   assert.deepEqual(first.auth.devices, []);
   assert.deepEqual(first.auth.environments, []);
   assert.equal((await req(locked.socket, 'collab.list')).error, 'account_login_required');
@@ -69,8 +77,14 @@ test('required team login gates inventory, direct routes and team administration
   assert.equal((await req(owner.socket, 'collab.createProject', {name:'Work'})).ok,true);
   assert.equal((await req(locked.socket, 'team.overview')).error,'account_login_required');
   assert.equal(events.includes('channel.ready') || events.includes('presence') || events.includes('collab.changed'), false);
+  assert.equal((await req(locked.socket, 'team.login', {username:'member',password:'incorrect passphrase'})).error,'authentication_failed');
+  assert.equal(relay.deviceRegistry.isApproved('client', locked.identity), false);
+  assert.equal(relay.deviceRegistry.list().pending.length, 0);
   assert.equal((await req(locked.socket, 'team.login', {username:'member',password:'test passphrase for member'})).ok,true);
-  const member = await pair(locked.identity);
+  assert.equal(relay.deviceRegistry.isApproved('client', locked.identity), true);
+  assert.equal(relay.deviceRegistry.listApproved().find(d => d.id === locked.identity.id)?.accountEnrolled,true);
+  assert.equal((await req(locked.socket, 'collab.list')).error, 'account_login_required');
+  const member = await direct(locked.identity);
   assert.equal(member.auth.teamAuth.account.role,'member');
   assert.equal((await req(member.socket,'collab.list')).data.projects[0].name,'Work');
   assert.equal((await req(member.socket,'device.rename',{deviceId:'workstation', label:'Oops'})).error,'account_forbidden');
@@ -90,13 +104,31 @@ test('required team login gates inventory, direct routes and team administration
   assert.equal((await req(owner.socket,'team.revokeDevice',{deviceId:locked.identity.id})).ok, true);
   assert.equal((await revoked)[0],4403);
   assert.equal(relay.deviceRegistry.isApproved('client',locked.identity),false);
-  const pairedAgain = await pair(locked.identity);
-  assert.equal(pairedAgain.auth.teamAuth.account,null);
-  assert.equal((await req(pairedAgain.socket,'collab.list')).error,'account_login_required');
+  const afterRevocation = await direct(locked.identity);
+  assert.equal(afterRevocation.auth.teamAuth.account,null);
+  assert.equal((await req(afterRevocation.socket,'collab.list')).error,'account_login_required');
+  assert.equal((await req(afterRevocation.socket,'team.login',{username:'member',password:'test passphrase for member'})).ok,true);
+  assert.equal((await direct(locked.identity)).auth.teamAuth.account.role,'member');
   const loggedOut = once(owner.socket,'close');
   assert.equal((await req(owner.socket,'team.logout')).ok,true);
   assert.equal((await loggedOut)[0],4005);
   assert.equal((await pair(first.identity)).auth.teamAuth.account,null);
+});
+
+test('password failure limits apply across fresh unregistered device keys from the same address', async t => {
+  const relay = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, authFailureLimit: 2 });
+  t.after(() => relay.close());
+  const address = await relay.listen(0, '127.0.0.1');
+  const url = 'ws://127.0.0.1:' + address.port + '/ws';
+  for (const expected of ['authentication_failed', 'authentication_failed', 'team_auth_rate_limited']) {
+    const { socket } = await authenticateSocket({ url, role: 'client', registry: relay.deviceRegistry, preapprove: false });
+    const reply = nextJson(socket);
+    socket.send(JSON.stringify({type: 'relay.request', requestId: 'login', action: 'team.login',
+      payload: {username: 'unknown', password: 'test passphrase only'}}));
+    assert.equal((await reply).error, expected);
+    socket.close();
+  }
+  assert.deepEqual(relay.deviceRegistry.list(), {approved: [], pending: []});
 });
 
 test('Relay releases a disconnected browser identity at each connector', async t => {
@@ -167,12 +199,13 @@ async function openSocket(url: string, options = {}) {
     socket,
     challenge: challenge.challenge as string,
     protocol: challenge.protocol,
+    teamAuthOffer: challenge.teamAuth,
     frameVersion: challenge.version,
   };
 }
 
 async function authenticateSocket({
-  url, role, token, deviceId = '', options = {}, registry, identity = createDeviceIdentity(),
+  url, role, token, deviceId = '', options = {}, registry, identity = createDeviceIdentity(), preapprove = true,
 }: {
   url: string;
   role: 'client' | 'connector';
@@ -181,8 +214,9 @@ async function authenticateSocket({
   options?: ConstructorParameters<typeof WebSocket>[1];
   registry: DeviceRegistry;
   identity?: DeviceIdentity;
+  preapprove?: boolean;
 }) {
-  if (!registry.isApproved(role, identity)) {
+  if (preapprove && !registry.isApproved(role, identity)) {
     const registered = registry.requestPairing({
       role,
       routeDeviceId: role === 'connector' ? deviceId : undefined,

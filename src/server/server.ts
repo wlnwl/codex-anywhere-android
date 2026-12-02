@@ -48,7 +48,7 @@ type JsonObject = Record<string, any>;
 type AliveWebSocket = WebSocket & { isAlive?: boolean };
 type AuthenticatedDevice = Pick<DeviceAuthProof, 'id' | 'publicKey'>;
 type SocketMeta =
-  | { role: 'client'; id: string; device: AuthenticatedDevice; account: TeamSession | null }
+  | { role: 'client'; id: string; device: AuthenticatedDevice; account: TeamSession | null; provisionalLabel?: string }
   | { role: 'connector'; deviceId: string; device: AuthenticatedDevice };
 type BridgeServerOptions = {
   extensionOrigins?: string[];
@@ -116,7 +116,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const activeClaim = new WeakMap<AliveWebSocket, string>();
   function clientAuthorized(socket: AliveWebSocket) {
     const meta = socketMeta.get(socket);
-    return meta?.role === 'client' && deviceRegistry.isApproved('client', meta.device)
+    return meta?.role === 'client' && !meta.provisionalLabel && deviceRegistry.isApproved('client', meta.device)
       && (!accounts || (meta.account !== null && accounts.isCurrent(meta.account)));
   }
   function connectorApproved(socket: AliveWebSocket) {
@@ -178,10 +178,21 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   async function teamRequest(meta: Extract<SocketMeta, { role: 'client' }>, action: string, payload: JsonObject, address: string) {
     if (!accounts) throw new Error('unsupported_relay_action');
     const id = meta.device.id;
+    if (meta.provisionalLabel) {
+      if (action !== 'team.login') throw new Error(action === 'team.bootstrap' ? 'account_forbidden' : 'account_login_required');
+      const label = meta.provisionalLabel;
+      await checkCredentials(id, address, async () => {
+        if (!accounts.configured) throw new Error('invalid_credentials');
+        const session = await accounts.login(payload.username, payload.password, id, label);
+        try { deviceRegistry.approveAccountClient(meta.device, label); }
+        catch (error) { accounts.logout(session); throw error; }
+      });
+      return { ok: true };
+    }
     if (action === 'team.bootstrap' || action === 'team.login') {
       if (meta.account && accounts.isCurrent(meta.account)) throw new Error('account_already_signed_in');
       const device = deviceRegistry.listApproved().find(item => item.id === id && item.role === 'client');
-      if (!device || (action === 'team.bootstrap' && device.linkedFrom)) throw new Error('account_forbidden');
+      if (!device || (action === 'team.bootstrap' && (device.linkedFrom || device.accountEnrolled))) throw new Error('account_forbidden');
       const session = await checkCredentials(id, address, () => action === 'team.bootstrap'
         ? accounts.bootstrap(payload.username, payload.password, id, device.label)
         : accounts.login(payload.username, payload.password, id, device.label));
@@ -273,10 +284,14 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
           });
           if (authenticated) {
             const identity = socketMeta.get(socket)!;
-            deviceActivity.connected(socket, identity.role, identity.device.id);
-            sessionTimer = setTimeout(() => socket.close(4005, 'authentication expired'), sessionMaxAgeMs);
+            const provisional = identity.role === 'client' && !!identity.provisionalLabel;
+            sessionTimer = setTimeout(() => socket.close(4005, 'authentication expired'),
+              provisional ? Math.min(sessionMaxAgeMs, AUTH_FAILURE_WINDOW_MS) : sessionMaxAgeMs);
             sessionTimer.unref?.();
-            publishPresence();
+            if (!provisional) {
+              deviceActivity.connected(socket, identity.role, identity.device.id);
+              publishPresence();
+            }
           }
           return;
         }
@@ -284,8 +299,10 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         if (message.type === 'relay.request') {
           const requestId = String(message.requestId || '').slice(0, 128);
           try {
-            if (!deviceRegistry.isApproved(meta.role, meta.device)) throw new Error('device_not_approved');
             const { action } = message;
+            if (!(meta.role === 'client' && meta.provisionalLabel) && !deviceRegistry.isApproved(meta.role, meta.device)) {
+              throw new Error('device_not_approved');
+            }
             const payload = message.payload ?? {};
             let data: unknown;
             let changed = false;
@@ -366,7 +383,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       if (sessionTimer) clearTimeout(sessionTimer);
       deviceActivity.disconnected(socket);
       const meta = socketMeta.get(socket);
-      if (!meta) return;
+      if (!meta || (meta.role === 'client' && meta.provisionalLabel)) return;
       if (meta.role === 'client') {
         clients.delete(meta.id);
         for (const connector of connectors.values()) {
@@ -386,6 +403,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     });
     safeSend(socket, {
       type: 'auth.challenge', challenge: authChallenge, protocol: createProtocolOffer(),
+      ...(accounts ? { teamAuth: { required: true, configured: accounts.configured, directLogin: true } } : {}),
     });
   });
 
@@ -393,7 +411,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     for (const rawSocket of webSocketServer.clients) {
       const socket = rawSocket as AliveWebSocket;
       const meta = socketMeta.get(socket);
-      if (meta && !deviceRegistry.isApproved(meta.role, meta.device)) {
+      if (meta && !(meta.role === 'client' && meta.provisionalLabel) && !deviceRegistry.isApproved(meta.role, meta.device)) {
         socket.close(4403, 'device approval revoked');
         continue;
       }
@@ -552,7 +570,7 @@ function authenticateSocket({
   if (!deviceProofValid) {
     return rejectAuthentication(socket, authLimiter, clientAddress, 4407, 'device authentication failed');
   }
-  authLimiter.recordSuccess(clientAddress);
+  let provisionalLabel: string | undefined;
   if (sponsor) {
     if (!deviceRegistry.approveLinkedBrowser(device, sponsor)) return rejectAuthentication(socket, authLimiter, clientAddress);
   } else if (browserPairing) {
@@ -564,22 +582,18 @@ function authenticateSocket({
     });
     if (!approved) return rejectAuthentication(socket, authLimiter, clientAddress);
   } else if (!deviceRegistry.isApproved(role, device)) {
-    if (authMode === 'connector-token') {
-      deviceRegistry.requestPairing({
-        role,
-        routeDeviceId: deviceId,
-        device,
-        address: clientAddress,
-      });
+    if (role === 'client' && authMode === 'device' && accounts) {
+      provisionalLabel = (typeof device.label === 'string' ? device.label.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 80) : '') || 'Web browser';
+    } else {
+      if (authMode === 'connector-token') {
+        deviceRegistry.requestPairing({ role, routeDeviceId: deviceId, device, address: clientAddress });
+      }
+      safeSend(socket, { type: 'auth.pairing', role, protocol });
+      socket.close(4403, 'device approval required');
+      return false;
     }
-    safeSend(socket, {
-      type: 'auth.pairing',
-      role,
-      protocol,
-    });
-    socket.close(4403, 'device approval required');
-    return false;
   }
+  if (!provisionalLabel) authLimiter.recordSuccess(clientAddress);
   clearTimeout(authTimer);
   if (role === 'connector') {
     try { deviceRegistry.assertConnectorRoute(device, deviceId); }
@@ -603,17 +617,20 @@ function authenticateSocket({
     return true;
   }
   const id = createId('client');
-  const account = accounts?.session(device.id) ?? null;
+  const account = provisionalLabel ? null : accounts?.session(device.id) ?? null;
   const authorized = !accounts || account !== null;
-  clients.set(id, socket);
+  const configured = accounts?.configured;
+  const canBootstrap = !!accounts && !configured && !provisionalLabel && deviceRegistry.listApproved()
+    .some(entry => entry.role === 'client' && entry.id === device.id && !entry.linkedFrom && !entry.accountEnrolled);
+  if (!provisionalLabel) clients.set(id, socket);
   socketMeta.set(socket, {
-    role, id, device: { id: device.id, publicKey: device.publicKey }, account,
+    role, id, device: { id: device.id, publicKey: device.publicKey }, account, provisionalLabel,
   });
   safeSend(socket, {
     type: 'auth.ok', role, clientId: id, collaboration: authorized,
     devices: authorized ? [...connectors.keys()].sort() : [],
     environments: authorized ? connectorInventory(deviceRegistry, connectors) : [],
-    ...(accounts ? { teamAuth: { required: true, configured: accounts.configured,
+    ...(accounts ? { teamAuth: { required: true, configured, directLogin: true, canBootstrap,
       account: account ? { id: account.accountId, username: account.username, role: account.role } : null } } : {}),
     protocol,
     authMode,
