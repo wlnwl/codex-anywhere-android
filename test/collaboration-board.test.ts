@@ -8,6 +8,34 @@ import { CollabFiles } from '../src/server/collaboration-files.js';
 
 const identityForRoute = (route: string) => ({ alpha: 'key-a', beta: 'key-b' } as Record<string,string>)[route];
 
+test('worktree reports belong to the live claim, survive disconnect and clear before the next attempt', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'ai-anywhere-git-report-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'board.json');
+  const board = new CollaborationBoard(path, () => []);
+  const { id: projectId } = board.edit('collab.createProject', { name: 'Project' }, identityForRoute).project;
+  board.edit('collab.configureMember', { projectId, deviceId: 'alpha', workspace: '/repo', enabled: true }, identityForRoute);
+  board.edit('collab.addTask', { projectId, title: 'Task' }, identityForRoute);
+  const { claimId, task } = board.claim('alpha', 'key-a').assignment!;
+  const metadata = { path: '/worktrees/job', branch: 'aianywhere/job', base: 'f'.repeat(40) };
+  const payload = { projectId, taskId: task.id, claimId, ...metadata };
+  assert.throws(() => board.recordWorktree('beta', 'key-b', payload), /claim_mismatch/);
+  assert.throws(() => board.recordWorktree('alpha', 'bad-key', payload), /claim_mismatch/);
+  assert.throws(() => board.recordWorktree('alpha', 'key-a', { ...payload, base: 'HEAD' }), /invalid_worktree/);
+  assert.throws(() => board.recordWorktree('alpha', 'key-a', { ...payload, path: 'relative' }), /invalid_worktree/);
+  assert.equal(board.recordWorktree('alpha', 'key-a', payload), true);
+  assert.equal(board.recordWorktree('alpha', 'key-a', payload), false);
+  assert.throws(() => board.recordWorktree('alpha', 'key-a', { ...payload, branch: 'elsewhere' }), /worktree_mismatch/);
+  assert.deepEqual(board.list().projects[0].tasks[0].worktree, metadata);
+  board.disconnected(claimId);
+  const recovered = new CollaborationBoard(path, () => []);
+  assert.deepEqual(recovered.list().projects[0].tasks[0].worktree, metadata);
+  recovered.edit('collab.retryTask', { projectId, taskId: task.id }, identityForRoute);
+  const retry = recovered.claim('alpha', 'key-a').assignment!;
+  assert.equal(retry.task.worktree, undefined);
+  assert.throws(() => recovered.recordWorktree('alpha', 'key-a', payload), /claim_mismatch/);
+});
+
 test('two workers edit in parallel and the integrator receives both complete handoffs after the join', () => {
   const board = new CollaborationBoard(null, () => []);
   const {id:projectId} = board.edit('collab.createProject', {name:'Team'}, identityForRoute).project;

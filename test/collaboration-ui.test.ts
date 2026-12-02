@@ -6,6 +6,21 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { CollabTask } from '../src/shared/collaboration.js';
 import { CollaborationTasks } from '../web/src/collaboration-tasks.js';
 
+test('workflow groups show completion and the actual worktree on a task', () => {
+  const task: CollabTask = { id: 'a', workflowId: 'plan', title: 'Feature · 1', scope: 'First step',
+    fileIds: [], instructions: '', status: 'completed', result: '', deviceId: 'native', targetDeviceId: null,
+    createdAt: 1, updatedAt: 2, worktree: { path: '/trees/first', branch: 'worker/first', base: 'a'.repeat(40) } };
+  const review: CollabTask = { ...task, id: 'b', title: 'Feature · 2', status: 'queued',
+    worktree: undefined, deviceId: null, prerequisiteIds: [task.id] };
+  const { document } = parseHTML(renderToStaticMarkup(createElement(CollaborationTasks, {
+    tasks: [task, review], name: id => id, busy: false, onRetry() {}, onDecision() {},
+  })));
+  assert.equal(document.querySelectorAll('.collab-workflow').length, 1);
+  assert.match(document.querySelector('.collab-workflow summary')!.textContent!, /Feature.*1\/2/);
+  assert.deepEqual([...document.querySelectorAll('.collab-worktree dd')].map(el => el.textContent),
+    ['/trees/first', 'worker/first', 'a'.repeat(40)]);
+});
+
 test('dependent task names the blocking worker and only a failed task can be requeued', () => {
   const first: CollabTask = {
     id: 'patch', title: 'Patch', instructions: 'Fix issue', dependsOnTaskId: null, targetDeviceId: 'worker-1',

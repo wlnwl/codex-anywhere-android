@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CollabMember, CollabProject } from '../../src/shared/collaboration';
 import { CollaborationFiles } from './collaboration-files';
+import { AgentChannelsPanel, type Channel } from './agent-channels';
+import { CollaborationPlanForm } from './collaboration-plan-form';
 import { environmentDisplayName, type EnvironmentLabels } from './execution-environments';
 import { CollaborationTasks, statusLabels } from './collaboration-tasks';
 import { t } from './i18n';
@@ -8,6 +10,7 @@ import { t } from './i18n';
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 type Commit = (action: string, payload: Record<string, unknown>) => Promise<CollabProject | undefined>;
 type Devices = { deviceIds: string[]; onlineIds: string[]; labels: EnvironmentLabels };
+type CatalogEntry = { id: string; name: string; aliases: string[]; runtime: string };
 type BoardProps = Devices & { request: Request; revision: number; relayOnline: boolean; onClose: () => void };
 
 function errorLabel(err: unknown) {
@@ -26,6 +29,9 @@ function errorLabel(err: unknown) {
 export default function CollaborationBoard({ request, revision, relayOnline, deviceIds, onlineIds, labels, onClose }: BoardProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [projects, setProjects] = useState<CollabProject[] | null>(null);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [canManageChannels, setCanManageChannels] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -45,8 +51,12 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
   useEffect(() => {
     if (!relayOnline) return;
     let current = true;
-    request<{ projects: CollabProject[] }>('collab.list', {}).then(response => {
-      if (current) { setProjects(response.projects); setReadError(''); }
+    request<{ projects: CollabProject[]; agentCatalog?: CatalogEntry[]; channels?: Channel[]; canManageChannels?: boolean }>('collab.list', {}).then(response => {
+      if (current) {
+        setProjects(response.projects); setChannels(response.channels ?? []);
+        setCatalog(response.agentCatalog ?? []);
+        setCanManageChannels(response.canManageChannels === true); setReadError('');
+      }
     }).catch(error => { if (current) setReadError(errorLabel(error)); });
     return () => { current = false; };
   }, [request, revision, refresh, relayOnline]);
@@ -99,6 +109,7 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
       {writeError && <p role="alert" className="collab-error">{writeError}</p>}
       {projects === null && !readError && <p role="status">{t('正在读取项目…', 'Loading projects…')}</p>}
       {projects !== null && <>
+        {canManageChannels && <AgentChannelsPanel channels={channels} request={request} online={relayOnline} refresh={() => setRefresh(value => value + 1)} />}
         {projects.length > 0 && <div className="collab-project-nav">
           <label>{t('共享项目', 'Shared project')}
             <select aria-label={t('共享项目', 'Shared project')} value={project?.id || ''} disabled={busy} onChange={event => { setSelectedId(event.target.value); setCreating(false); setWriteError(''); }}>
@@ -116,17 +127,20 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
             <button className="collab-primary" disabled={busy}>{t('创建项目', 'Create project')}</button>
           </form>
           : <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
-              labels={labels} busy={busy} commit={commit} request={request} revision={revision} />}
+              labels={labels} busy={busy} commit={commit} request={request} revision={revision}
+              channels={channels} catalog={catalog} canManageChannels={canManageChannels} />}
       </>}
     </div>
   </dialog>;
 }
 
-function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision }: Devices & {
+function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, catalog, canManageChannels }: Devices & {
   project: CollabProject; busy: boolean; commit: Commit; request: Request; revision: number;
+  channels: Channel[]; catalog: CatalogEntry[]; canManageChannels: boolean;
 }) {
   const [fileIds, setFileIds] = useState<string[]>([]);
-  const [parallel, setParallel] = useState(false);
+  const [taskMode, setTaskMode] = useState('plan');
+  const parallel = taskMode === 'parallel';
   const [contributors, setContributors] = useState<string[]>([]);
   const lastSubmission = useRef({ signature: '', id: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -134,7 +148,10 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const worker = deviceIds.includes(selectedWorker) ? selectedWorker : deviceIds[0] || '';
   const member = project.members.find(item => item.deviceId === worker);
   const enabledMembers = project.members.filter(item => item.enabled);
-  const name = (id: string) => environmentDisplayName(id, labels);
+  const name = (id: string) => channels.find(c => c.id === id)?.name ?? environmentDisplayName(id, labels);
+  const availability = (id: string) => id.startsWith('api:')
+    ? (channels.some(c => c.id === id && c.enabled) ? t('API 已启用', 'API enabled') : t('API 已暂停', 'API paused'))
+    : (onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline'));
   const tasks = [...project.tasks].sort((a, b) => b.createdAt - a.createdAt);
 
   async function submitTask(event: FormEvent<HTMLFormElement>) {
@@ -146,7 +163,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
     if (!title) return;
     const target = String(data.get('target') ?? '');
     const dependency = String(data.get('dependency') ?? '');
-    const payload = { projectId: project.id, title, instructions, targetDeviceId: target, fileIds };
+    const payload = { projectId: project.id, title, instructions, targetDeviceId: target, fileIds, worktreeMode: data.get('worktreeMode') };
     let updated;
     if (parallel) {
       const parts = project.members.filter(member => contributors.includes(member.deviceId)).map(member => ({
@@ -174,10 +191,22 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
       {project.members.length > 0 && <ul className="collab-members">{project.members.map(item =>
         <li key={item.deviceId}><div>
           <strong>{name(item.deviceId)}</strong>
-          <span className="collab-meta">{onlineIds.includes(item.deviceId) ? t('在线', 'Online') : t('离线', 'Offline')} · {item.enabled ? t('自动领取', 'Auto-claim on') : t('已暂停', 'Paused')}</span>
+          {catalog.find(c => c.id === item.deviceId)?.runtime && <span className="collab-meta">{catalog.find(c => c.id === item.deviceId)?.runtime}</span>}
+          <span className="collab-meta">{availability(item.deviceId)} · {item.deviceId.startsWith('api:') ? t('按指派领取', 'Assigned tasks') : item.enabled ? t('自动领取', 'Auto-claim on') : t('已暂停', 'Paused')}</span>
           <code>{item.workspace}</code>
-        </div><button type="button" disabled={busy} onClick={() => void toggleMember(item)}>
-          {item.enabled ? t('暂停领取', 'Pause') : t('恢复领取', 'Resume')}</button></li>)}</ul>}
+        </div>{(!item.deviceId.startsWith('api:') || canManageChannels) && <button type="button" disabled={busy} onClick={() => void toggleMember(item)}>
+          {item.deviceId.startsWith('api:') ? t('移出项目', 'Remove from project') : item.enabled ? t('暂停领取', 'Pause') : t('恢复领取', 'Resume')}</button>}</li>)}</ul>}
+      {canManageChannels && channels.some(c => c.enabled && !project.members.some(m => m.deviceId === c.id)) &&
+        <form className="collab-channel-actions" onSubmit={event => {
+          event.preventDefault();
+          const id = new FormData(event.currentTarget).get('channel');
+          void commit('collab.configureMember', { projectId: project.id, deviceId: id, workspace: '', enabled: true });
+        }}>
+          <label>{t('项目 API Agent', 'Project API agent')}<select name="channel" required>
+            {channels.filter(c => c.enabled && !project.members.some(m => m.deviceId === c.id)).map(c => <option key={c.id} value={c.id}>{c.name} · {c.model}</option>)}
+          </select></label>
+          <button disabled={busy}>{t('加入当前项目', 'Add to project')}</button>
+        </form>}
       <details className="collab-settings" open={!project.members.length || undefined} key={project.members.length ? 'members' : 'empty'}>
         <summary>{t('配置执行设备', 'Configure a worker')}</summary>
         {worker ? <>
@@ -201,13 +230,24 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
     </section>
     <section className="collab-section">
       <h3>{t('新任务', 'New task')}</h3>
-      <label className="collab-check"><input type="checkbox" checked={parallel} disabled={busy}
-        onChange={event => { setParallel(event.target.checked); setContributors(enabledMembers.slice(0, 2).map(member => member.deviceId)); }} />
-        {t('多 Agent 并行开发', 'Parallel development with multiple agents')}</label>
-      <form className="collab-fields" onSubmit={submitTask}>
+      <label>{t('调度方式', 'Scheduling')}<select value={taskMode} disabled={busy} onChange={e => {
+        setTaskMode(e.target.value); setContributors(enabledMembers.filter(m => !m.deviceId.startsWith('api:')).slice(0, 2).map(m => m.deviceId));
+      }}>
+        <option value="plan">{t('自动识别任务与依赖', 'Detect tasks and dependencies')}</option>
+        <option value="simple">{t('单项任务', 'Single task')}</option>
+        <option value="parallel">{t('手动并行分工', 'Assign parallel contributors')}</option>
+      </select></label>
+      {project.members.some(m => m.deviceId.startsWith('api:')) && <p className="collab-help">{t('指派给 API Agent 时，中继会将项目上下文、所选文件和交接结果发送给对应服务商。', 'Assigning an API agent sends project context, selected files and handoffs to its provider.')}</p>}
+      {taskMode === 'plan' ? <CollaborationPlanForm project={project} agents={catalog.filter(c => enabledMembers.some(m => m.deviceId === c.id))}
+        name={name} busy={busy} commit={commit} request={request} revision={revision} /> : <form className="collab-fields" onSubmit={submitTask}>
         <label>{t('标题', 'Title')}<input name="title" required pattern=".*\S.*" maxLength={160} disabled={busy} /></label>
         <label>{t('任务说明（可选）', 'Instructions (optional)')}<textarea name="instructions" rows={3} maxLength={16000} disabled={busy}
           placeholder={t('让 Agent 完成什么？如何验证结果？', 'What should the agent do, and how can it verify the result?')} /></label>
+        <label>Git worktree<select name="worktreeMode" defaultValue="auto" disabled={busy}>
+          <option value="auto">{t('自动 · 在 Git 仓库中隔离', 'Auto · isolate in Git repositories')}</option>
+          <option value="required">{t('必须使用 worktree', 'Require a worktree')}</option>
+          <option value="off">{t('使用项目原工作目录', 'Use the original project directory')}</option>
+        </select></label>
         {parallel && <>
           <p className="collab-help">{t('选择 2 至 8 个连接器，为每项分工写明负责的文件或模块。全部完成后，集成 Agent 会收到每份结果和可用补丁。', 'Select 2–8 workers and assign files or modules to each. The integrator receives their results and available patches after all contributors finish.')}</p>
           {project.members.map(member => <div key={member.deviceId}>
@@ -223,7 +263,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         <label>{parallel ? t('负责集成和验证', 'Integrate and verify') : t('分配给', 'Assign to')}<select key={String(parallel)} name="target" disabled={busy} required={parallel} defaultValue={parallel ? project.members[0]?.deviceId : ''}>
           {!parallel && <option value="">{t('下一个空闲的参与设备', 'Next available worker')}</option>}
           {project.members.map(item => <option key={item.deviceId} value={item.deviceId}>
-            {name(item.deviceId)} · {onlineIds.includes(item.deviceId) ? t('在线', 'Online') : t('离线', 'Offline')}{!item.enabled && t(' · 已暂停', ' · Paused')}
+            {name(item.deviceId)} · {availability(item.deviceId)}{!item.enabled && t(' · 已暂停', ' · Paused')}
           </option>)}
         </select></label>
         {!parallel && tasks.length > 0 && <label>{t('等待任务', 'Wait for task')}<select aria-label={t('等待任务', 'Wait for task')} name="dependency" defaultValue="" disabled={busy}>
@@ -235,7 +275,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         {!enabledMembers.length && <p className="collab-help">{t('任务可以先排队。启用设备的自动领取后即可开始执行。', 'You can queue tasks now. Enable auto-claim on a worker to start execution.')}</p>}
         <button className="collab-primary" disabled={busy || (parallel && project.members.filter(item => contributors.includes(item.deviceId)).length < 2)}>
           {parallel ? t('启动并行开发与集成', 'Queue contributors and integration') : t('加入任务队列', 'Queue task')}</button>
-      </form>
+      </form>}
     </section>
     <div className="collab-delete">
       {confirmDelete ? <>

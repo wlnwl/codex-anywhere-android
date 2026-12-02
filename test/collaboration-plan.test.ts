@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import { CollaborationBoard } from '../src/server/collaboration-board.js';
+import { parseCollaborationPlan } from '../src/shared/collaboration-plan.js';
+
+test('native worktrees receive verified incremental patches once in dependency order', () => {
+  const board = new CollaborationBoard(null, () => []);
+  const key = (id: string) => 'key-' + id;
+  const { id: projectId } = board.edit('collab.createProject', { name: 'Handoff' }, key).project;
+  const edit = (action: string, payload: Record<string, unknown>) =>
+    board.edit('collab.' + action, { projectId, ...payload }, key);
+  for (const deviceId of ['native', 'api:reviewer']) edit('configureMember', { deviceId, enabled: true, workspace: '/repo' });
+  edit('addPlan', { title: 'Work', workflowId: '6bcf92df-b725-4bf8-96e9-ac86fec01a20', integrate: false,
+    planText: 'Write a file\nRead first [after: 1]\nExtend first [after: 2]\nJoin [after: 1, 3]',
+    stepTargets: ['native', 'api:reviewer', 'native', 'native'] });
+  const claim = (route: string) => board.claim(route, key(route)).assignment!;
+  const base = 'c'.repeat(40);
+  function native(text: string) {
+    const assignment = claim('native');
+    const payload = { projectId, taskId: assignment.task.id, claimId: assignment.claimId };
+    const tree = { path: '/repo/trees/' + assignment.task.id, branch: 'task-' + assignment.task.id, base };
+    board.recordWorktree('native', key('native'), { ...payload, ...tree });
+    const content = 'diff --git a/example b/example\n' + text + '\n';
+    const hash = createHash('sha256').update(content).digest('hex');
+    const result = 'Done\n\nGit worktree: ' + tree.path + '\nBranch: ' + tree.branch + '\nBase: ' + base + '\n\n```diff\n' + content + '```';
+    const done = { ...payload, result, status: 'completed', worktreePatchHash: hash };
+    assert.throws(() => board.finish('native', key('native'), { ...done, worktreePatchHash: '0'.repeat(64) }), /invalid_worktree_patch/);
+    assert.throws(() => board.finish('native', key('native'), { ...done, result: result.replace(tree.path, '/other') }), /invalid_worktree_patch/);
+    board.finish('native', key('native'), done);
+    board.finish('native', key('native'), done);
+    return { assignment, patch: { taskId: payload.taskId, base, content } };
+  }
+  const first = native('first');
+  const api = claim('api:reviewer');
+  assert.equal(api.patches, undefined);
+  assert.match(api.previousResults.join(''), /diff --git/);
+  const response = { projectId, taskId: api.task.id, claimId: api.claimId, result: 'Reviewed', status: 'completed' };
+  assert.throws(() => board.finish('api:reviewer', key('api:reviewer'), { ...response, worktreePatchHash: '0'.repeat(64) }), /invalid_worktree_patch/);
+  board.finish('api:reviewer', key('api:reviewer'), response);
+  const next = native('second');
+  assert.deepEqual(next.assignment.patches, [first.patch]);
+  const last = claim('native');
+  assert.deepEqual(last.patches, [first.patch, next.patch]);
+  assert.doesNotMatch(last.previousResults.join(''), /diff --git/);
+});
+
+test('the plan preview identifies independent scopes, shared paths and explicit or sequential dependencies', () => {
+  const steps = parseCollaborationPlan([
+    '1. Edit src/backend/login.ts',
+    '2. Edit ui/Login.tsx',
+    '3. Document src/backend/',
+    '4. 验证所有修改',
+    '5. Then record results',
+    '6. Follow up [after: 2, 3]',
+  ].join('\n'));
+  assert.deepEqual(steps.map(step => step.after), [[], [], [1], [1, 2, 3], [4], [2, 3]]);
+  assert.deepEqual(steps[1].paths, ['ui/login.tsx']);
+  assert.deepEqual(parseCollaborationPlan('Fix login and update the dashboard')[0].after, []);
+  assert.equal(parseCollaborationPlan('Fix login and update the dashboard').length, 1);
+  assert.deepEqual(parseCollaborationPlan('Prepare src/a.ts [依赖: 2]\nInspect src/a.ts').map(s => s.after), [[2], []]);
+  assert.throws(() => parseCollaborationPlan('A [after: 2]\nB [依赖: 1]'), /cycle/);
+  assert.throws(() => parseCollaborationPlan('A [after: 3]\nB'), /dependency/);
+  assert.throws(() => parseCollaborationPlan('A [after: 2\nB'), /dependency/);
+  assert.throws(() => parseCollaborationPlan('1. A\n3. B'), /numbering/);
+});
+
+test('plan creation is atomic, replay-safe, and dispatches ready native and explicitly targeted API tasks', () => {
+  const board = new CollaborationBoard(null, () => []);
+  const identity = (route: string) => 'identity-' + route;
+  const { id: projectId } = board.edit('collab.createProject', { name: 'Team' }, identity).project;
+  const edit = (action: string, payload: Record<string, unknown>) => board.edit('collab.' + action, { projectId, ...payload }, identity).project;
+  for (const deviceId of ['native', 'second', 'api:model']) {
+    edit('configureMember', { deviceId, enabled: true, workspace: deviceId.startsWith('api:') ? '' : '/repo' });
+  }
+  edit('addTask', { title: 'Old automatic job' });
+  assert.equal(board.claim('api:model', identity('api:model')).assignment, null);
+  const claim = (route: string, capable = true) => board.claim(route, identity(route), capable).assignment;
+  const finish = (assignment: NonNullable<ReturnType<typeof claim>>, status = 'completed') => {
+    const route = assignment.task.deviceId!;
+    board.finish(route, identity(route), { projectId, taskId: assignment.task.id, claimId: assignment.claimId,
+      status, result: 'result ' + assignment.task.title });
+  };
+  finish(claim('native', false)!);
+  const plan = { title: 'Feature', workflowId: 'b6425aff-0c99-4716-b872-d55921cc32b9',
+    planText: '- Change code\n- Draft spec\n- Review [after: 1, 2]', stepTargets: [null, 'api:model', null],
+    workspaceEdits: true, targetDeviceId: 'second' };
+  assert.throws(() => edit('addPlan', { ...plan, stepTargets: ['missing', null, null] }), /unknown_target/);
+  assert.throws(() => edit('addPlan', { ...plan, targetDeviceId: 'api:model' }), /native_integrator_required/);
+  assert.equal(board.list().projects[0].tasks.length, 1);
+  assert.equal(edit('addPlan', plan).tasks.length, 5);
+  assert.equal(edit('addPlan', plan).tasks.length, 5);
+  assert.equal(claim('native', false), null);
+  const api = claim('api:model')!;
+  assert.equal(api.task.scope, 'Draft spec');
+  assert.equal(api.task.worktreeMode, 'off');
+  assert.equal(api.task.workspaceEdits, false);
+  const first = claim('second')!;
+  assert.equal(first.task.scope, 'Change code');
+  assert.equal(first.task.worktreeMode, 'auto');
+  assert.equal(claim('native'), null);
+  finish(first);
+  finish(api, 'failed');
+  assert.equal(claim('native'), null);
+  edit('retryTask', { taskId: api.task.id });
+  finish(claim('api:model')!);
+  const review = claim('native')!;
+  assert.equal(review.previousResults.length, 2);
+  finish(review);
+  assert.equal(claim('native'), null);
+  assert.equal(claim('api:model'), null);
+  const integration = claim('second')!;
+  assert.equal(integration.previousResults.length, 3);
+  finish(integration);
+  edit('configureMember', { deviceId: 'api:model', enabled: false, workspace: '' });
+  assert.equal(board.list().projects[0].members.some(member => member.deviceId === 'api:model'), false);
+});
+
+test('relay resolves mentions only inside the project and rejects conflicting explicit routes atomically', () => {
+  const board = new CollaborationBoard(null, () => []);
+  const key = (id: string) => 'key-' + id;
+  const { id: projectId } = board.edit('collab.createProject', { name: 'Mentions' }, key).project;
+  const agents = [
+    { id: 'api:first', name: 'Claude Team', aliases: ['claude'] },
+    { id: 'api:other', name: 'Claude Research', aliases: ['claude'] },
+    { id: 'native', name: 'Codex', aliases: ['codex'] },
+  ];
+  const enable = (deviceId: string) => board.edit('collab.configureMember', { projectId, deviceId, workspace: '/repo', enabled: true }, key);
+  const payload = { projectId, title: 'Plan', workflowId: 'c3bbd272-f185-47a7-9ef6-c5d2d86713a3',
+    planText: '1. #claude review the spec\n2. #codex implement [after: 1]' };
+  enable('api:first');
+  assert.throws(() => board.edit('collab.addPlan', payload, key, agents), /mention_unknown/);
+  enable('native');
+  assert.throws(() => board.edit('collab.addPlan', { ...payload, stepTargets: ['native', null] }, key, agents), /mention_target_mismatch/);
+  enable('api:other');
+  assert.throws(() => board.edit('collab.addPlan', payload, key, agents), /mention_ambiguous/);
+  assert.equal(board.list().projects[0].tasks.length, 0);
+  const { project } = board.edit('collab.addPlan', { ...payload, planText: payload.planText.replace('#claude', '#[Claude Team]') }, key, agents);
+  assert.deepEqual(project.tasks.map(task => task.targetDeviceId), ['api:first', 'native', null]);
+  assert.equal(project.tasks[0].scope, 'review the spec');
+  assert.deepEqual(project.tasks[1].prerequisiteIds, [project.tasks[0].id]);
+});

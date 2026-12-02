@@ -12,6 +12,10 @@ fallback.
 
 Each relay serves one trusted development team. With BRIDGE_REQUIRE_ACCOUNT=1, new controllers register their signed device identities by signing in with valid team credentials. An operator can create the first owner on the relay host, or from a previously approved directly paired controller. The owner provisions members and manages devices. Members share access to project files and the approved execution nodes. The private .team.json file beside the device registry stores salted scrypt password hashes and device bindings.
 
+The owner manages API credentials and enables channels per project. An explicit assignment sends the project context, task text, selected files and prerequisite results to the provider. API credentials are stored in an encrypted `.agents.json` file beside the device registry. Keep that file and its `.agents.json.key` in private backups. Custom HTTPS gateway origins require configuration on the relay host.
+
+Native workers create and retain local task worktrees. The team can see the worker path, branch and baseline commit in the task card and handoff. API workers produce text or proposed patches. Authorized native workers perform filesystem edits.
+
 ## Desktop task isolation
 
 Mobile delivery binds the native Desktop caller and destination to the same selected task. The bridge

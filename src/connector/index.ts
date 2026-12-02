@@ -41,6 +41,8 @@ const {
   deviceId,
   deviceLabel,
   agent,
+  collaborationAgent,
+  claudeBin,
   mode,
   codexBin,
   antigravityBin,
@@ -66,8 +68,8 @@ const deviceIdentity = loadOrCreateConnectorDeviceIdentity(
 // Agent and shell subprocesses have no use for the connector's signing credentials.
 delete process.env.BRIDGE_CONNECTOR_TOKEN;
 delete process.env.BRIDGE_DEVICE_PRIVATE_KEY;
-const lockName = agent === 'antigravity'
-  ? `AIAnywhereConnector-${process.env.USERNAME || 'current-user'}-antigravity-${deviceId}`
+const lockName = agent === 'antigravity' || collaborationAgent === 'claude-code'
+  ? `AIAnywhereConnector-${process.env.USERNAME || 'current-user'}-${collaborationAgent}-${deviceId}`
   : undefined;
 const instanceLock = await acquireConnectorInstanceLock(lockName);
 if (!instanceLock) {
@@ -266,6 +268,8 @@ function connect() {
       if (message.collaboration === true && collaborationRoots.length && !collaboration) {
         const worker = new CollaborationWorker({
           allowedRoots, collaborationRoots,
+          runtimeName: collaborationAgent,
+          claudeBin: collaborationAgent === 'claude-code' ? claudeBin : undefined,
           isBusy: () => codex.activeTurns.size > 0,
           send: frame => safeSend(current, frame),
           createRuntime: cwd => agent === 'antigravity'

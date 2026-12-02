@@ -23,6 +23,9 @@ export type CollabTask = {
   scope?: string;
   expectedOutput?: string;
   workspaceEdits?: boolean;
+  worktreeMode?: 'auto' | 'required' | 'off';
+  worktree?: { path: string; branch: string; base: string };
+  worktreePatchHash?: string;
   approval?: { id: string; summary: string; decision: 'allow' | 'deny' | null };
   fileIds: string[];
   status: CollabStatus;
@@ -49,6 +52,7 @@ export type CollabAssignment = {
   task: CollabTask;
   claimId: string;
   previousResults: string[];
+  patches?: Array<{ taskId: string; base: string; content: string }>;
   files: CollabFile[];
 };
 

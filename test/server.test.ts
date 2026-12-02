@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
+import { AgentChannels } from '../src/server/agent-channels.js';
 import { createBridgeServer, internals as serverInternals } from '../src/server/server.js';
 import { createConnectorAuthProof } from '../src/shared/auth.js';
 import { createDeviceAuthProof, createDeviceIdentity, type DeviceIdentity } from '../src/shared/device-auth.js';
@@ -20,6 +21,100 @@ import {
 
 const TOKEN = 'test-token-that-is-longer-than-32-characters';
 const CONNECTOR_TOKEN = 'connector-token-that-is-longer-than-32-characters';
+test('owner-managed API workers run selected jobs and dependent plan steps through the authenticated relay', {timeout: 20_000}, async t => {
+  const providerRequests: { model: string; prompt: string }[] = [];
+  const secret = 'fixture-credential-only';
+  const channels = new AgentChannels(null, { fetch: async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    const prompt = String(body.messages.at(-1).content);
+    providerRequests.push({ model: body.model, prompt });
+    const text = prompt === 'Reply with OK.' ? 'OK' : 'handoff-' + providerRequests.length;
+    return Response.json({ choices: [{ message: { content: text }, finish_reason: 'stop' }] });
+  } });
+  const relay = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, agentChannels: channels });
+  t.after(() => relay.close());
+  const address = await relay.listen(0, '127.0.0.1');
+  const url = 'ws://127.0.0.1:' + address.port + '/ws';
+  const browser = (identity = createDeviceIdentity(), preapprove = true) =>
+    authenticateSocket({ url, role: 'client', registry: relay.deviceRegistry, identity, preapprove });
+  let nextId = 0;
+  const rpc = (socket: WebSocket, action: string, payload = {}) => new Promise<any>((resolve, reject) => {
+    const requestId = String(++nextId);
+    function onMessage(raw: Buffer) {
+      const frame = JSON.parse(raw.toString());
+      if (frame.type !== 'relay.response' || frame.requestId !== requestId) return;
+      socket.off('message', onMessage);
+      if (raw.includes(secret)) reject(new Error('channel credential leaked in relay response'));
+      else resolve(frame);
+    }
+    socket.on('message', onMessage);
+    socket.send(JSON.stringify({ type: 'relay.request', requestId, action, payload }));
+  });
+  const setup = await browser();
+  assert.equal((await rpc(setup.socket, 'team.bootstrap', {username:'owner',password:'example owner password'})).ok, true);
+  const owner = (await browser(setup.identity)).socket;
+  assert.equal((await rpc(owner, 'team.createMember', {username:'member',password:'example member password'})).ok, true);
+  const login = await browser(undefined, false);
+  assert.equal((await rpc(login.socket, 'team.login',{username:'member',password:'example member password'})).ok, true);
+  const member = (await browser(login.identity, false)).socket;
+
+  const input = { name: 'Author', provider: 'deepseek', model: 'author-model', apiKey: secret };
+  assert.equal((await rpc(member, 'agent.save', input)).error, 'account_forbidden');
+  const a = (await rpc(owner, 'agent.save', input)).data.channel;
+  const b = (await rpc(owner, 'agent.save', { ...input, name: 'Editor', model: 'editor-model' })).data.channel;
+  const list = (await rpc(member, 'collab.list')).data;
+  assert.equal(list.canManageChannels, false);
+  assert.deepEqual(list.channels, [a,b]);
+  for (const action of ['agent.test','agent.remove']) assert.equal((await rpc(member, action, {id:a.id})).error,'account_forbidden');
+  assert.equal(providerRequests.length, 0);
+  assert.equal((await rpc(owner, 'agent.test', {id:a.id})).ok, true);
+  assert.deepEqual(providerRequests, [{model:'author-model',prompt:'Reply with OK.'}]);
+  const projectId = (await rpc(owner, 'collab.createProject', {name:'Design',context:'Release criteria'})).data.project.id;
+  const bind = { projectId, deviceId:a.id, enabled:true };
+  assert.equal((await rpc(member, 'collab.configureMember', bind)).error, 'account_forbidden');
+  for (const deviceId of [a.id, b.id]) assert.equal((await rpc(owner, 'collab.configureMember', {...bind, deviceId})).ok, true);
+  assert.equal((await rpc(owner, 'agent.remove', {id:a.id})).error,'agent_channel_in_use');
+
+  const add = async (title: string, targetDeviceId?: string) => {
+    const frame = await rpc(member, 'collab.addTask', {projectId, title, targetDeviceId});
+    assert.equal(frame.ok, true);
+    return frame.data.project.tasks.at(-1).id as string;
+  };
+  const waiting = await add('Local-only private task');
+  const targeted = await add('Prepare a draft', a.id);
+  async function waitForTask(id: string) {
+    for (let i=0; i<50; i++) {
+      const project = (await rpc(member,'collab.list')).data.projects[0];
+      const task = project.tasks.find((row: {id:string}) => row.id === id);
+      if (task?.status === 'completed') return project;
+      assert.notEqual(task?.status, 'failed', task?.result);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error('API worker did not complete the assigned task');
+  }
+  const ready = await waitForTask(targeted);
+  assert.equal(ready.tasks.find((task: {id:string}) => task.id === waiting).status, 'queued');
+  assert.equal(providerRequests.length, 2);
+  const separate = await add('Independent review', b.id);
+  await waitForTask(separate);
+  assert.deepEqual(JSON.parse(providerRequests[2].prompt).previousResults, []);
+  const planInput = { projectId, workflowId:'71a70e47-f5ab-4bce-b220-3c09310bc08b', title:'Release handoff',
+    planText:'1. #author Draft release notes\n2. #[Editor] Review the notes', integrate:false };
+  assert.equal((await rpc(member, 'collab.addPlan', {...planInput, planText:'#deepseek review'})).error, 'collab_mention_ambiguous');
+  assert.equal((await rpc(member, 'collab.addPlan', {...planInput, stepTargets:[b.id,a.id]})).error, 'collab_mention_target_mismatch');
+  const plan = await rpc(member, 'collab.addPlan', planInput);
+  assert.equal(plan.ok, true, plan.error);
+  const [draft,review] = plan.data.project.tasks.slice(-2);
+  assert.deepEqual(review.prerequisiteIds, [draft.id]);
+  const final = await waitForTask(review.id);
+  assert.deepEqual(final.tasks.slice(-2).map((row: {status:string;result:string}) => [row.status,row.result]),
+    [['completed','handoff-4'],['completed','handoff-5']]);
+  assert.deepEqual(providerRequests.map(row=>row.model), ['author-model','author-model','editor-model','author-model','editor-model']);
+  const reviewInput = JSON.parse(providerRequests[4].prompt);
+  assert.equal(reviewInput.scope, 'Review the notes');
+  assert.match(reviewInput.previousResults.join('\n'), /handoff-4/);
+  assert.doesNotMatch(providerRequests[4].prompt, /Local-only private task|fixture-credential-only|handoff-2/);
+});
 const nextJson = (socket) => once(socket, 'message').then(([data]) => JSON.parse(data.toString()));
 
 test('required team login gates inventory, direct routes and team administration across device sessions', {timeout: 20000}, async t => {
@@ -981,6 +1076,13 @@ test('collaboration over authenticated sockets only grants project control to cl
   assert.doesNotMatch(JSON.stringify(snapshot), new RegExp(assignment.claimId));
   const winner = assignment.task.deviceId === 'alpha' ? alpha : beta;
   const loser = winner === alpha ? beta : alpha;
+  const worktree = { projectId, taskId: assignment.task.id, claimId: assignment.claimId,
+    path: '/tasks/job', branch: 'aianywhere/branch', base: 'f'.repeat(40) };
+  assert.equal((await rpc(browser.socket, 'worktreeReady', worktree)).error, 'unsupported_relay_action');
+  assert.equal((await rpc(loser.socket, 'worktreeReady', worktree)).error, 'collab_claim_mismatch');
+  assert.equal((await rpc(winner.socket, 'worktreeReady', worktree)).ok, true);
+  const running = (await rpc(second.socket, 'list')).data.projects[0].tasks.find((task: {id:string}) => task.id === assignment.task.id);
+  assert.deepEqual(running.worktree, { path: worktree.path, branch: worktree.branch, base: worktree.base });
   assert.equal((await rpc(browser.socket, 'pollApproval', {claimId: assignment.claimId})).error, 'unsupported_relay_action');
   assert.equal((await rpc(loser.socket, 'pollApproval', {claimId: assignment.claimId})).error, 'collab_claim_mismatch');
   assert.equal((await rpc(winner.socket, 'decideApproval', {claimId: assignment.claimId})).error, 'unsupported_relay_action');

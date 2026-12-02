@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { AgentChannels, type AgentProvider } from '../src/server/agent-channels.js';
+import type { CollabAssignment } from '../src/shared/collaboration.js';
+
+const secret = 'private-test-value';
+const input = { provider: 'anthropic', model: 'fixture-model', name: 'Reviewer', apiKey: secret };
+const assignment: CollabAssignment = {
+  workspace: '/host/private/project', claimId: 'private-claim', projectId: 'project', projectName: 'Demo', context: 'Project goal',
+  task: { id: 'task', title: 'Review widget', instructions: 'Check widget.ts', expectedOutput: 'Report', fileIds: ['f'],
+    deviceId: 'api:test', targetDeviceId: null, status: 'running', result: '', createdAt: 0, updatedAt: 0 },
+  files: [{ id: 'f', name: 'widget.ts', text: 'export const color = 42;' }], previousResults: ['Style handoff'],
+};
+
+test('channel store encrypts credentials, survives reload and keeps public projections secret-free', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-channels-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'channels.json');
+  const store = new AgentChannels(file);
+  const channel = store.save({...input, baseUrl: ''});
+  assert.equal(channel.baseUrl, 'https://api.anthropic.com/v1');
+  assert.match(channel.id, /^api:[0-9a-f-]{36}$/);
+  assert.ok(!('apiKey' in channel));
+  assert.deepEqual(store.get(channel.id), channel);
+  assert.ok(!readFileSync(file, 'utf8').includes(secret));
+  assert.ok(!JSON.stringify(store.list()).includes(secret));
+  assert.equal(readFileSync(file + '.key').length, 32);
+  if (process.platform !== 'win32') for (const path of [file, file + '.key']) assert.equal(statSync(path).mode & 0o777, 0o600);
+  const loaded = new AgentChannels(file);
+  assert.deepEqual(loaded.list(), [channel]);
+  assert.equal(loaded.save({ id: channel.id, name: 'Updated', apiKey: '' }).name, 'Updated');
+  loaded.remove(channel.id);
+  assert.deepEqual(new AgentChannels(file).list(), []);
+  writeFileSync(file + '.key', Buffer.alloc(32));
+  assert.throws(() => new AgentChannels(file), /store_unreadable/);
+});
+
+test('operator controls allowed HTTPS origins and changing the credential target requires a new key', async () => {
+  const origin = 'https://models.example.org:441';
+  const store = new AgentChannels(null, { allowedOrigins: [origin] });
+  const x = store.save(input);
+  for (const baseUrl of ['http://models.example.org', 'https://api.anthropic.com.evil.example', origin + '.evil', 'https://user@api.anthropic.com', 'https://api.anthropic.com/?x=1']) {
+    assert.throws(() => store.save({ ...input, baseUrl }), /base_url|origin_not_allowed/);
+  }
+  assert.throws(() => store.save({ id: x.id, baseUrl: origin }), /key_required/);
+  assert.throws(() => store.save({ id: x.id, provider: 'deepseek' }), /key_required/);
+  const changed = store.save({ id: x.id, provider: 'openai-compatible', baseUrl: origin + '/v2/', apiKey: 'second-key', enabled: false });
+  assert.equal(changed.baseUrl, origin + '/v2');
+  await assert.rejects(store.run(changed.id, assignment), /channel_disabled/);
+});
+
+test('Claude, DeepSeek and compatible routes use the configured model and return handoffs using only selected project data', async () => {
+  for (const provider of ['anthropic', 'deepseek', 'openai-compatible'] as AgentProvider[]) {
+    let calls = 0;
+    const store = new AgentChannels(null, { fetch: async (url, init) => {
+      calls++;
+      const endpoint = { anthropic: 'https://api.anthropic.com/v1/messages', deepseek: 'https://api.deepseek.com/chat/completions',
+        'openai-compatible': 'https://api.openai.com/v1/chat/completions' };
+      assert.equal(String(url), endpoint[provider]);
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get('authorization'), 'Bearer ' + secret);
+      assert.equal(headers.get('anthropic-version'), provider === 'anthropic' ? '2026-10-21' : null);
+      assert.equal(init?.redirect, 'manual');
+      assert.equal(init?.method, 'POST');
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, input.model);
+      assert.equal(body.messages.at(-1).role, 'user');
+      if (calls === 2) {
+        assert.match(body.messages.at(-1).content, /widget\.ts/);
+        assert.match(body.messages.at(-1).content, /Style handoff/);
+        assert.doesNotMatch(body.messages.at(-1).content, /private-claim|host\/private|private-test-value/);
+      } else assert.equal(body.messages.at(-1).content, 'Reply with OK.');
+      return Response.json(provider === 'anthropic'
+        ? { content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: 'Proposal' }], stop_reason: 'end_turn' }
+        : { choices: [{ message: { content: 'Proposal', reasoning_content: 'hidden' }, finish_reason: 'stop' }] });
+    } });
+    const row = store.save({ ...input, provider });
+    assert.equal(calls, 0);
+    assert.deepEqual(await store.test(row.id), { ok: true });
+    assert.equal(await store.run(row.id, assignment), 'Proposal');
+    assert.equal(calls, 2);
+  }
+});
+
+test('incomplete answers and oversized or erroneous provider responses never complete a task or expose error bodies', async () => {
+  const results: Array<[Response, RegExp]> = [
+    [new Response(secret, {status: 401}), /agent_api_http_401/],
+    [new Response(null, {status: 307,headers:{location:'https://other.example'}}), /agent_api_http_307/],
+    [new Response('a'.repeat(1024 * 1024 + 1)), /response_too_large/],
+    [Response.json({content: [{type:'text',text:'partial'}],stop_reason:'max_tokens'}), /output_limit/],
+    [Response.json({content: [{type:'text',text:'x'.repeat(33 * 1024)}]}), /output_limit/],
+    [Response.json(null), /empty_response/],
+    [new Response('invalid'), /invalid_response/],
+  ];
+  for (const [response, error] of results) {
+    const store = new AgentChannels(null, { fetch: async () => response });
+    const { id } = store.save(input);
+    await assert.rejects(store.run(id, assignment), error);
+  }
+  const store = new AgentChannels(null, { fetch: async (_u, init) => { init?.signal?.throwIfAborted(); throw new Error(secret); } });
+  const { id } = store.save(input);
+  await assert.rejects(store.run(id, assignment), {message:'agent_api_unavailable'});
+  await assert.rejects(store.run(id, assignment, AbortSignal.abort()), {message:'agent_api_cancelled'});
+});

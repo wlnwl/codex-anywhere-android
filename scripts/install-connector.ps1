@@ -9,8 +9,9 @@ param(
     [switch] $AllowAnyFileDownload,
     [switch] $EnableNetworkAccess,
     [switch] $AllowFullAccess,
-    [ValidateSet('codex', 'antigravity')]
+    [ValidateSet('codex', 'antigravity', 'claude-code')]
     [string] $Agent = 'codex',
+    [string] $ClaudeBin,
     [switch] $NoStart
 )
 
@@ -23,24 +24,29 @@ $hiddenLauncherPath = Join-Path $PSScriptRoot 'launch-connector-hidden.vbs'
 $taskRegistrarPath = Join-Path $PSScriptRoot 'register-connector-task.ps1'
 $baseStateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.aianywhere'
 $previousStateDirectory = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex-anywhere'
-$stateDirectory = if ($Agent -eq 'antigravity') { Join-Path $baseStateDirectory 'antigravity' } else { $baseStateDirectory }
+$stateDirectory = if ($Agent -ne 'codex') { Join-Path $baseStateDirectory $Agent } else { $baseStateDirectory }
 $legacyStateDirectory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PersonalCodexBridge'
 $secretPath = Join-Path $stateDirectory 'connector-token.dpapi'
 $deviceSecretPath = Join-Path $stateDirectory 'connector-device-key.dpapi'
 $configPath = Join-Path $stateDirectory 'connector.json'
 $startupDirectory = [Environment]::GetFolderPath('Startup')
-$shortcutPath = Join-Path $startupDirectory $(if ($Agent -eq 'antigravity') { 'AI Anywhere Antigravity Connector.lnk' } else { 'AI Anywhere Connector.lnk' })
-$legacyShortcutPaths = @(
+$taskName = switch ($Agent) {
+    'antigravity' { 'AI Anywhere Antigravity Connector' }
+    'claude-code' { 'AI Anywhere Claude Code Connector' }
+    default { 'AI Anywhere Connector' }
+}
+$shortcutPath = Join-Path $startupDirectory ($taskName + '.lnk')
+$legacyShortcutPaths = @()
+if ($Agent -ne 'claude-code') { $legacyShortcutPaths = @(
     (Join-Path $startupDirectory 'Personal Codex Bridge Connector.lnk'),
     (Join-Path $startupDirectory $(if ($Agent -eq 'antigravity') { 'Codex Anywhere Antigravity Connector.lnk' } else { 'Codex Anywhere Connector.lnk' }))
-)
-$taskName = if ($Agent -eq 'antigravity') { 'AI Anywhere Antigravity Connector' } else { 'AI Anywhere Connector' }
+) }
 
 # Load migrated settings before choosing an ID, so upgrades keep their route.
 New-Item -ItemType Directory -Path $stateDirectory -Force | Out-Null
 $migrationSources = if ($Agent -eq 'antigravity') {
     @((Join-Path $previousStateDirectory 'antigravity'))
-} else {
+} elseif ($Agent -eq 'codex') {
     @($previousStateDirectory, $legacyStateDirectory)
 }
 foreach ($sourceDir in $migrationSources) {
@@ -84,11 +90,11 @@ $effectiveDeviceId = if ($PSBoundParameters.ContainsKey('DeviceId')) {
     $DeviceId
 }
 else {
-    $defaultPrefix = if ($Agent -eq 'antigravity') { 'ag-' } else { 'pc-' }
+    $defaultPrefix = switch ($Agent) { 'antigravity' { 'ag-' }; 'claude-code' { 'cc-' }; default { 'pc-' } }
     [string] (Get-ExistingSetting -Name 'deviceId' -DefaultValue $(if ($existingConfig -and $Agent -eq 'codex') { 'personal-pc' } else { $defaultPrefix + [Guid]::NewGuid().ToString('N') }))
 }
 $effectiveDeviceLabel = if ($PSBoundParameters.ContainsKey('DeviceLabel')) { $DeviceLabel } else {
-    $defaultLabel = if ($Agent -eq 'antigravity') { "$env:COMPUTERNAME - Antigravity" } else { $env:COMPUTERNAME }
+    $defaultLabel = switch ($Agent) { 'antigravity' { "$env:COMPUTERNAME - Antigravity" }; 'claude-code' { "$env:COMPUTERNAME - Claude Code" }; default { $env:COMPUTERNAME } }
     [string] (Get-ExistingSetting -Name 'deviceLabel' -DefaultValue $defaultLabel)
 }
 if ($effectiveDeviceId -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'DeviceId must be 1-128 letters, numbers, dot, underscore, or dash.' }
@@ -167,7 +173,9 @@ else {
     [bool] (Get-ExistingSetting -Name 'allowFullAccess' -DefaultValue $false)
 }
 $connectorConfig = [ordered]@{
-    agent = $Agent
+    agent = if ($Agent -eq 'claude-code') { 'codex' } else { $Agent }
+    collaborationAgent = if ($Agent -eq 'claude-code') { $Agent } else { Get-ExistingSetting -Name 'collaborationAgent' -DefaultValue $Agent }
+    claudeBin = if ($ClaudeBin) { $ClaudeBin } else { Get-ExistingSetting -Name 'claudeBin' -DefaultValue 'claude' }
     bridgeUrl = $bridgeUri.AbsoluteUri
     deviceId = $effectiveDeviceId
     deviceLabel = $effectiveDeviceLabel.Trim()

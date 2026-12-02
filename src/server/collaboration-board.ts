@@ -1,7 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, posix, win32 } from 'node:path';
 import { COLLAB_PROJECT_MAX_FILES, taskPrerequisites, type CollabAssignment, type CollabFile, type CollabProject, type CollabTask } from '../shared/collaboration.js';
+import { parseCollaborationPlan } from '../shared/collaboration-plan.js';
+import type { AgentMentionTarget } from '../shared/agent-mentions.js';
 import { MAX_FRAME_BYTES } from '../shared/protocol.js';
 
 const RESULT_BYTES = 32 * 1024;
@@ -61,13 +63,43 @@ function failTask(task: CollabTask, reason: string) {
   task.updatedAt = Date.now();
 }
 
-function previousResults(project: CollabProject, current: CollabTask) {
+function handoffPatch(task: CollabTask, result: string, hash: string) {
+  if (!task.worktree || !/^[a-f0-9]{64}$/.test(hash)) return;
+  const { path, branch, base } = task.worktree;
+  const header = '\n\nGit worktree: ' + path + '\nBranch: ' + branch + '\nBase: ' + base + '\n\n```diff\n';
+  const offset = result.lastIndexOf(header);
+  if (offset < 0 || !result.endsWith('```')) return;
+  const content = result.slice(offset + header.length, -3);
+  if (content.startsWith('diff --git ') && Buffer.byteLength(content) <= 16 * 1024 &&
+      createHash('sha256').update(content).digest('hex') === hash) return content;
+}
+
+function prerequisitePatches(project: CollabProject, current: CollabTask) {
+  const patches: NonNullable<CollabAssignment['patches']> = [];
+  const visited = new Set<string>();
+  const tasks = new Map(project.tasks.map(task => [task.id, task]));
+  function visit(id: string) {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const task = tasks.get(id);
+    if (task?.status !== 'completed') return;
+    taskPrerequisites(task).forEach(visit);
+    if (!task.worktreePatchHash || !task.worktree) return;
+    const content = handoffPatch(task, task.result, task.worktreePatchHash);
+    if (content) patches.push({ taskId: id, base: task.worktree.base, content });
+  }
+  taskPrerequisites(current).forEach(visit);
+  return patches;
+}
+
+function previousResults(project: CollabProject, current: CollabTask, materialized: Set<string>) {
   const dependencies = taskPrerequisites(current);
-  if (current.workflowId) {
+  if (current.workflowId || current.targetDeviceId?.startsWith('api:')) {
     // Each result is bounded on receipt. Preserve every worker's complete handoff and patch.
     return dependencies.map(id => {
       const previous = getTask(project, id);
-      return [previous.title, previous.scope, previous.result].filter(Boolean).join('\n');
+      const result = materialized.has(id) ? previous.result.slice(0, previous.result.lastIndexOf('\n\n```diff\n')) : previous.result;
+      return [previous.title, previous.scope, result].filter(Boolean).join('\n');
     });
   }
   const dependency = dependencies[0];
@@ -132,7 +164,7 @@ export class CollaborationBoard {
 
   list() { return { projects: this.state.projects }; }
 
-  edit(action: string, payload: Payload, identityForRoute: (route: string) => string | undefined) {
+  edit(action: string, payload: Payload, identityForRoute: (route: string) => string | undefined, agents: readonly AgentMentionTarget[] = []) {
     const state = structuredClone(this.state);
     if (action === 'collab.createProject') {
       const project: CollabProject = { id: randomUUID(), name: textField(payload.name, 120),
@@ -146,9 +178,10 @@ export class CollaborationBoard {
     if (action === 'collab.configureMember') {
       const deviceId = textField(payload.deviceId, 128);
       if (typeof payload.enabled !== 'boolean') throw new Error('collab_invalid_member');
-      const workspace = textField(payload.workspace, 4096, !payload.enabled);
+      const api = deviceId.startsWith('api:');
+      const workspace = api ? '' : textField(payload.workspace, 4096, !payload.enabled);
       const remove = !workspace && !payload.enabled;
-      if (!remove && !posix.isAbsolute(workspace) && !win32.isAbsolute(workspace)) throw new Error('collab_workspace_absolute_required');
+      if (!remove && !api && !posix.isAbsolute(workspace) && !win32.isAbsolute(workspace)) throw new Error('collab_workspace_absolute_required');
       if (project.tasks.some(task => task.status === 'running' && task.deviceId === deviceId)) throw new Error('collab_member_busy');
       const existing = project.members.findIndex(member => member.deviceId === deviceId);
       if (existing >= 0) project.members.splice(existing, 1);
@@ -160,7 +193,13 @@ export class CollaborationBoard {
         state.bindings[project.id]['route:' + deviceId] = identity;
         project.members.push({ deviceId, workspace, enabled: payload.enabled });
       }
-    } else if (action === 'collab.addTask' || action === 'collab.addWorkflow') {
+    } else if (action === 'collab.addTask' || action === 'collab.addWorkflow' || action === 'collab.addPlan') {
+      let workflowId: string | undefined;
+      if (action !== 'collab.addTask') {
+        workflowId = textField(payload.workflowId, 64);
+        if (!/^[0-9a-f-]{36}$/i.test(workflowId)) throw new Error('collab_invalid_workflow');
+        if (project.tasks.some(item => item.workflowId === workflowId)) return { project };
+      }
       const targetDeviceId = payload.targetDeviceId == null || payload.targetDeviceId === ''
         ? null : textField(payload.targetDeviceId, 128);
       if (targetDeviceId && !project.members.some(member => member.deviceId === targetDeviceId)) throw new Error('collab_unknown_target');
@@ -174,20 +213,50 @@ export class CollaborationBoard {
       const task: CollabTask = { id: randomUUID(), title: textField(payload.title, 160),
         instructions: textField(payload.instructions, 16_384, true), targetDeviceId, dependsOnTaskId, fileIds,
         status: 'queued', deviceId: null, result: '', createdAt: now, updatedAt: now };
-      if (action === 'collab.addWorkflow') {
-        const workflowId = textField(payload.workflowId, 64);
-        if (!/^[0-9a-f-]{36}$/i.test(workflowId)) throw new Error('collab_invalid_workflow');
-        if (project.tasks.some(item => item.workflowId === workflowId)) return {project};
+      const mode = payload.worktreeMode ?? (action === 'collab.addPlan' ? 'auto' : undefined);
+      if (mode !== undefined && mode !== 'auto' && mode !== 'required' && mode !== 'off') throw new Error('collab_invalid_worktree_mode');
+      if (mode !== undefined) task.worktreeMode = targetDeviceId?.startsWith('api:') ? 'off' : mode;
+      if (action === 'collab.addPlan') {
+        const eligible = agents.filter(agent => project.members.some(member => member.deviceId === agent.id && member.enabled));
+        const steps = parseCollaborationPlan(textField(payload.planText, 16_384), eligible);
+        const stepTargets = payload.stepTargets;
+        if (stepTargets !== undefined && (!Array.isArray(stepTargets) || stepTargets.length !== steps.length ||
+          stepTargets.some(id => id !== null && !project.members.some(member => member.deviceId === id)))) {
+          throw new Error('collab_unknown_target');
+        }
+        if (payload.integrate !== undefined && typeof payload.integrate !== 'boolean') throw new Error('collab_invalid_workflow');
+        const integrate = steps.length > 1 && payload.integrate !== false;
+        const expectedOutput = textField(payload.expectedOutput, 2048, true);
+        const workspaceEdits = payload.workspaceEdits === true;
+        if (integrate && workspaceEdits && targetDeviceId?.startsWith('api:')) throw new Error('collab_native_integrator_required');
+        const taskIds = steps.map(() => randomUUID());
+        for (const step of steps) {
+          const selection: string | null = stepTargets?.[step.number - 1] ?? null;
+          if (step.target && selection && step.target !== selection) throw new Error('collab_mention_target_mismatch');
+          const target = step.target ?? selection;
+          const prerequisites: string[] = step.after.map(number => taskIds[number - 1]);
+          if (dependsOnTaskId && !prerequisites.length) prerequisites.push(dependsOnTaskId);
+          project.tasks.push({ ...task, id: taskIds[step.number - 1], workflowId, targetDeviceId: target,
+            title: task.title + ' · ' + step.number, scope: step.scope, expectedOutput,
+            workspaceEdits: workspaceEdits && !target?.startsWith('api:'), worktreeMode: target?.startsWith('api:') ? 'off' : mode,
+            prerequisiteIds: prerequisites });
+        }
+        if (integrate) project.tasks.push({ ...task, workflowId, workspaceEdits, worktreeMode: targetDeviceId?.startsWith('api:') ? 'off' : mode,
+          expectedOutput, prerequisiteIds: taskIds, title: task.title + ' · 集成 / Integration',
+          scope: 'Integrate the completed steps using their handoffs and patches, verify the acceptance criteria and report remaining conflicts.' });
+      } else if (action === 'collab.addWorkflow') {
         const parts = payload.parts;
         if (!Array.isArray(parts) || parts.length < 2 || parts.length > 8 || !targetDeviceId) throw new Error('collab_invalid_workflow');
         const expectedOutput = textField(payload.expectedOutput, 2048);
         task.workspaceEdits = payload.workspaceEdits === true;
+        if (task.workspaceEdits && targetDeviceId.startsWith('api:')) throw new Error('collab_native_integrator_required');
         const seen = new Set<string>();
         const contributors = parts.map((part): CollabTask => {
           const device = textField(part?.deviceId, 128);
           if (seen.has(device) || !project.members.some(member => member.deviceId === device)) throw new Error('collab_distinct_workers_required');
           seen.add(device);
           return { ...task, id: randomUUID(), workflowId, expectedOutput, scope: textField(part.scope, 2048),
+            worktreeMode: device.startsWith('api:') ? 'off' : mode,
             targetDeviceId: device, title: task.title + ' · ' + (seen.size) };
         });
         project.tasks.push(...contributors, { ...task, workflowId, expectedOutput, title: task.title + ' · ' + '集成 / Integration',
@@ -207,6 +276,8 @@ export class CollaborationBoard {
       if (task.status !== 'failed') throw new Error('collab_task_not_failed');
       this.resolveFiles(project.id, task.fileIds);
       task.status = 'queued';
+      delete task.worktree;
+      delete task.worktreePatchHash;
       task.deviceId = null;
       task.result = '';
       task.updatedAt = Date.now();
@@ -216,7 +287,7 @@ export class CollaborationBoard {
     return { project };
   }
 
-  claim(deviceId: string, deviceIdentity: string): { assignment: CollabAssignment | null } {
+  claim(deviceId: string, deviceIdentity: string, supportsWorktrees = true): { assignment: CollabAssignment | null } {
     let selected: { project: CollabProject; task: CollabTask; workspace: string } | undefined;
     for (const project of this.state.projects) {
       if (project.tasks.some(task => task.status === 'running' && task.deviceId === deviceId)) return { assignment: null };
@@ -225,6 +296,8 @@ export class CollaborationBoard {
       if (!member) continue;
       for (const task of project.tasks) {
         if (task.status !== 'queued' || (task.targetDeviceId && task.targetDeviceId !== deviceId)) continue;
+        if (deviceId.startsWith('api:') && !task.targetDeviceId) continue;
+        if (!supportsWorktrees && (task.worktreeMode === 'auto' || task.worktreeMode === 'required')) continue;
         if (taskPrerequisites(task).some(id => !project.tasks.some(item => item.id === id && item.status === 'completed'))) continue;
         if (!selected || task.createdAt < selected.task.createdAt) selected = { project, task, workspace: member.workspace };
       }
@@ -240,15 +313,44 @@ export class CollaborationBoard {
     task.deviceId = deviceId;
     task.updatedAt = Date.now();
     this.commit(state);
+    const patches = !deviceId.startsWith('api:') && (task.worktreeMode === 'auto' || task.worktreeMode === 'required')
+      ? prerequisitePatches(project, task) : [];
     return { assignment: { projectId: project.id, projectName: project.name, workspace: selected.workspace,
-      context: project.context, task, claimId, files, previousResults: previousResults(project, task) } };
+      context: project.context, task, claimId, files, ...(patches.length ? { patches } : {}),
+      previousResults: previousResults(project, task, new Set(patches.map(patch => patch.taskId))) } };
   }
 
-  pollApproval(deviceId: string, deviceIdentity: string, payload: Payload) {
+  private runningClaim(deviceId: string, deviceIdentity: string, payload: Payload) {
     const task = getTask(getProject(this.state, payload.projectId), payload.taskId);
     const claim = this.state.claims[task.id];
     if (task.status !== 'running' || !claim || claim.claimId !== payload.claimId ||
         claim.deviceIdentity !== deviceIdentity || task.deviceId !== deviceId) throw new Error('collab_claim_mismatch');
+    return task;
+  }
+
+  recordWorktree(deviceId: string, deviceIdentity: string, payload: Payload) {
+    const task = this.runningClaim(deviceId, deviceIdentity, payload);
+    const path = textField(payload.path, 4096);
+    const branch = textField(payload.branch, 255);
+    const base = textField(payload.base, 64);
+    if ((!posix.isAbsolute(path) && !win32.isAbsolute(path)) || /[\x00-\x1f\x7f]/.test(path + branch)
+        || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(base)) throw new Error('collab_invalid_worktree');
+    if (task.worktree) {
+      if (task.worktree.path !== path || task.worktree.branch !== branch || task.worktree.base !== base) {
+        throw new Error('collab_worktree_mismatch');
+      }
+      return false;
+    }
+    const state = structuredClone(this.state);
+    const current = getTask(getProject(state, payload.projectId), task.id);
+    current.worktree = { path, branch, base };
+    current.updatedAt = Date.now();
+    this.commit(state);
+    return true;
+  }
+
+  pollApproval(deviceId: string, deviceIdentity: string, payload: Payload) {
+    const task = this.runningClaim(deviceId, deviceIdentity, payload);
     const id = textField(payload.approvalId, 64);
     const summary = textField(payload.summary, 4096);
     if (task.approval?.id === id) {
@@ -273,13 +375,17 @@ export class CollaborationBoard {
     const status = payload.status;
     if (status !== 'completed' && status !== 'failed') throw new Error('collab_invalid_status');
     const result = boundedResult(payload.result);
-    if (existing.status === status && existing.result === result) return { ok: true };
+    const hash = payload.worktreePatchHash;
+    if (hash !== undefined && (status !== 'completed' || deviceId.startsWith('api:') ||
+        typeof hash !== 'string' || !handoffPatch(existing, result, hash))) throw new Error('collab_invalid_worktree_patch');
+    if (existing.status === status && existing.result === result && existing.worktreePatchHash === hash) return { ok: true };
     if (existing.status !== 'running') throw new Error('collab_task_not_running');
     const state = structuredClone(this.state);
     const task = getTask(getProject(state, payload.projectId), payload.taskId);
     task.status = status;
     delete task.approval;
     task.result = result;
+    if (typeof hash === 'string') task.worktreePatchHash = hash;
     task.updatedAt = Date.now();
     this.commit(state);
     return { ok: true };

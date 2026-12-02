@@ -11,6 +11,8 @@ export type ConnectorConfig = {
   deviceId: string;
   deviceLabel: string;
   agent: ConnectorAgent;
+  collaborationAgent: ConnectorAgent | 'claude-code';
+  claudeBin: string;
   mode: 'desktop' | 'headless';
   codexBin: string;
   antigravityBin: string;
@@ -48,6 +50,10 @@ export function loadConnectorConfig(
     throw new Error('BRIDGE_AGENT must be codex or antigravity');
   }
   const agent: ConnectorAgent = configuredAgent;
+  const collaborationAgent = environment.BRIDGE_COLLAB_AGENT?.trim().toLowerCase() || agent;
+  if (collaborationAgent !== agent && collaborationAgent !== 'claude-code') {
+    throw new Error('BRIDGE_COLLAB_AGENT must match BRIDGE_AGENT or be claude-code');
+  }
   const configuredMode = String(environment.CODEX_CONNECTOR_MODE || '').trim().toLowerCase();
   if (configuredMode && configuredMode !== 'desktop' && configuredMode !== 'headless') {
     throw new Error('CODEX_CONNECTOR_MODE must be desktop or headless');
@@ -65,6 +71,8 @@ export function loadConnectorConfig(
     deviceId,
     deviceLabel,
     agent,
+    collaborationAgent,
+    claudeBin: environment.CLAUDE_BIN?.trim() || 'claude',
     mode: configuredMode === 'desktop' || configuredMode === 'headless'
       ? configuredMode : agent === 'antigravity' ? 'headless' : platform === 'win32' ? 'desktop' : 'headless',
     codexBin: String(environment.CODEX_BIN || 'codex').trim() || 'codex',

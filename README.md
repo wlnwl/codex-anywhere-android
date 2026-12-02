@@ -28,13 +28,27 @@ One relay serves one trusted development team. Members can operate its approved 
 
 New installations created with `scripts/relay.sh setup` enable team accounts. For an existing deployment, set `BRIDGE_REQUIRE_ACCOUNT=1` in the relay environment and restart. On the relay host, run `./scripts/relay.sh init-owner admin` to create the first owner and display its initial password. The owner creates members and can disable an account or revoke a device. On a new browser or phone, open the relay URL and sign in with the team username and password. The first successful sign-in registers that device. Use a password of at least 12 characters and HTTPS/WSS for remote access. The relay remembers the account through the controller's signed device identity.
 
-### Parallel development
+### Automatic plans, claims and Git worktrees
 
-Enable at least two project connectors and choose **Parallel development with multiple agents** in the new task form. Give each contributor a file or module to change, enter the team's acceptance criteria and choose an integrator. The relay queues all assignments atomically. After every contributor finishes, the integrator receives their complete handoffs, including available small patches, and can combine and verify the work in its own checkout. Record the base commit in the shared project context. Use Git branches or shared files for larger changes.
+In **Team workspace → New task → Detect tasks and dependencies**, enter one step per line. The preview identifies independent steps, overlapping paths, sequential instructions, and review or verification barriers. Set explicit prerequisites with step numbers, for example:
 
-Select the workspace editing option if contributors should edit their assigned checkouts. When an agent requests approval, expand the running task to inspect the operation and allow it once or decline it. The worker applies the decision to that request and continues the same turn.
+```text
+1. #codex edit src/login.ts
+2. #antigravity update docs/login.md
+3. Verify sign-in [after: 1, 2]
+```
 
-The task design draws on explicit outputs in [CrewAI Tasks](https://docs.crewai.com/en/concepts/tasks) and the developer/reviewer division in [AutoGen's team example](https://github.com/microsoft/autogen/blob/main/python/samples/agentchat_chainlit/README.md).
+Each plan supports up to 16 steps. An idle enabled native worker can claim an unassigned step. Select a worker or use a leading `#agent`, `#[display name]` or `#[route ID]` to delegate explicitly. Resolve ambiguous names with a unique route. Check inferred prerequisites in the preview and add explicit dependencies across modules. An optional integration task waits for all steps and receives their handoffs.
+
+Set Git projects to their repository root. Auto mode creates a separate branch and worktree for each attempt in a committed repository and uses the configured directory for a non-Git project. Required mode stops if isolation is unavailable. Each repository pins its own baseline commit. Use the same base revision across machines. Local uncommitted changes stay in the original checkout. The task card shows its worktree, branch and base. Retries retain earlier worktrees. Small Git patches (up to 16 KiB within the message budget) accompany the handoff. The connector applies them in dependency order to a downstream native agent’s worktree before the agent starts. A base mismatch or conflicting patch stops that task for review. If a patch exceeds the handoff budget, the task stops for manual integration and the worktree stays on its worker.
+
+### Add an agent channel
+
+- **API agents.** As the team owner, open **Agent channels → Add agent channel** in the workspace. Choose Anthropic, DeepSeek or an OpenAI-compatible provider. Enter the model ID and key, optionally test with a billable model request, then add the channel to the project. Explicitly assigned API agents receive the selected project files, project context and prerequisite results. They can propose patches; assign a native integrator to apply and verify changes. Set the relay's `BRIDGE_AGENT_API_ORIGINS` to a comma-separated list of additional trusted HTTPS origins for a custom gateway.
+- **Local Claude Code.** Install and sign into a Claude Code CLI supporting `--restricted` (v2.1.248 or later) on the worker. Windows can install a dedicated connector with `scripts/install-connector.ps1 -Agent claude-code`. Alternatively, set `"collaborationAgent": "claude-code"` in an existing connector's configuration, optionally specify `claudeBin`, allow the project directory and restart the connector. Read-only tasks can inspect local files. Allowing workspace edits enables file changes.
+- **Multiple devices.** Each native connector reports its runtime to the board. A project can enable workers on several computers, separate connectors on one host, and explicitly assigned API channels. The relay owner manages API credentials; local CLI authentication stays on the worker.
+
+The leading agent mentions, delegation display and retained worktree metadata draw on CodexHost. [CodexHost](https://github.com/BytePioneer-AI/codex-host) · [Delegation worktrees](https://github.com/BytePioneer-AI/codex-host/blob/7dc905127e42a4764d7d2ffdcfef95129c55b8ab/packages/host-runtime/src/delegation-worktree.ts)
 
 ### Hand work between two agents
 

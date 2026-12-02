@@ -29,13 +29,27 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。登录后可以在网�
 
 首次成功登录会自动登记本机的设备密钥。管理员可以查看成员和设备、禁用成员或撤销遗失设备。退出登录后当前设备需重新输入密码，被撤销的设备会断开，再次使用时需要重新验证账号密码。团队账号用于访问 AI Anywhere；Codex 和 Antigravity 的模型账号分别由执行节点管理。
 
-### 多个 Agent 一起改
+### 自动认领、任务依赖与 Git worktree
 
-在协作工作台为项目启用至少两个连接器，然后在「新任务」勾选「多 Agent 并行开发」。填写共同目标、每个 Agent 负责的文件或模块、共同验收标准，并指定负责集成的设备。平台会一次创建所有分工和集成任务。各 Agent 可以同时修改各自的检出目录；集成 Agent 等全部前置任务完成，再收到每项结果及可用补丁，在自己的工作区合并并验证。不同设备使用同一仓库基线时，在项目说明写明提交号。需要跨设备传递超过自动补丁大小的改动时，通过共享文件或 Git 分支交接。
+在「协作工作台 → 新任务 → 自动识别任务与依赖」每行写一个步骤。预览会列出可同时领取的步骤、重叠文件和前置依赖。每份计划最多 16 步。比如：
 
-需要自动改文件时，勾选允许 Agent 在项目沙盒内编辑。执行节点请求审批时，可以在任务卡查看具体操作，选择「允许一次」或「拒绝」。决定只发给提出请求的执行节点，随后继续原来的任务。
+```text
+1. #codex 修改 src/login.ts
+2. #antigravity 更新 docs/login.md
+3. 验证登录 [依赖: 1, 2]
+```
 
-任务的验收标准和上下文借鉴 [CrewAI Tasks](https://docs.crewai.com/en/concepts/tasks)，开发者与审查者的分工参考 [AutoGen 的团队示例](https://github.com/microsoft/autogen/blob/main/python/samples/agentchat_chainlit/README.md)。
+不指定 Agent 时，由启用该项目的空闲本地节点认领。可以用下拉框、`#Agent`、`#[通道名称]` 或 `#[完整路由 ID]` 指派给某个节点。同名时选择具体通道。审查、验证、连续操作和显式提及的重叠路径会影响依赖关系。跨模块的隐含依赖可以在预览中检查，再用步骤编号补充。全部步骤完成后，可交给指定节点集成。
+
+Git 项目请配置到仓库根目录。「自动」在有提交的 Git 仓库中为每次认领创建独立分支和 worktree，普通目录仍可运行；「必须使用」会在无法隔离时停下。节点从该仓库固定的基线提交开始，原工作区中未提交的文件继续留在原处。不同机器应先检出同一提交。任务卡显示设备、工作目录、分支和基线。失败后重试会另建工作树。16 KiB 以内且符合消息长度限制的 Git 补丁会随结果交接。后续原生 Agent 开始工作前，连接器会按依赖顺序将这些补丁应用到它的 worktree。基线不一致或补丁冲突时，任务会停下供检查。补丁超出交接上限时，任务会停下，改动保留在执行设备上，供手动集成。
+
+### 添加 Claude、DeepSeek 或自定义 Agent
+
+- **API 通道**。以管理员登录，在「协作工作台 → Agent 通道 → 添加 Agent 通道」选择 Claude、DeepSeek 或 OpenAI 兼容接口，填写模型 ID 和 API Key。可点击「测试模型」发一次小请求，再在项目中点「加入当前项目」。API Agent 只接收明确指派的任务，通过所选文件与依赖结果提供分析或建议补丁。需要写入仓库时，把集成交给本地节点。自定义 HTTPS 网关由中继管理员在 `BRIDGE_AGENT_API_ORIGINS` 中列出允许的来源，多个来源用逗号分隔。
+- **本地 Claude Code**。在执行设备安装并登录支持 `--restricted` 的 Claude Code（v2.1.248 或更高版本）。Windows 可以用 `scripts/install-connector.ps1 -Agent claude-code` 建立独立连接器，也可在已有连接器的 `connector.json` 设置 `"collaborationAgent": "claude-code"`，按需指定 `claudeBin`。填写允许的项目目录、重启连接器，并在工作台启用该节点。任务可使用工作目录内的读取工具，允许自动编辑后可写文件。
+- **多设备**。每个原生连接器报告实际运行时。项目可以同时启用不同电脑、同一电脑上的独立连接器和多个 API 通道。管理员在中继管理 API 密钥，本地 CLI 的登录由执行设备管理。
+
+行首委派、按任务展示结果和保留工作树元数据的设计参考了 CodexHost。[CodexHost](https://github.com/BytePioneer-AI/codex-host) · [委派 worktree 实现](https://github.com/BytePioneer-AI/codex-host/blob/7dc905127e42a4764d7d2ffdcfef95129c55b8ab/packages/host-runtime/src/delegation-worktree.ts)
 
 ### 用两台设备接力开发
 

@@ -24,6 +24,8 @@ import {
 import { DeviceRegistry } from './device-registry.js';
 import { TeamAccounts, type TeamSession } from './team-accounts.js';
 import { CollaborationBoard } from './collaboration-board.js';
+import { AgentChannels } from './agent-channels.js';
+import { ApiTaskRunner } from './api-task-runner.js';
 import { CollabFiles } from './collaboration-files.js';
 import { ACTIVITY_INTERVAL_MS, DeviceActivity, deviceActivityPath } from './device-activity.js';
 import { currentWebSocketSource, handleHttpRequest, normalizeUiLanguage } from './http.js';
@@ -66,6 +68,7 @@ type BridgeServerOptions = {
   deviceRegistryPath?: string | null;
   deviceRegistry?: DeviceRegistry;
   requireAccount?: boolean;
+  agentChannels?: AgentChannels;
 };
 
 type AuthLimiterOptions = {
@@ -108,12 +111,29 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const sharedFiles = new CollabFiles(registryPath ? registryPath + '.collab-files.json' : null);
   const board = new CollaborationBoard(registryPath ? registryPath + '.collab.json' : null,
     (projectId, ids) => sharedFiles.resolve(projectId, ids));
+  const channels = accounts ? options.agentChannels ?? new AgentChannels(registryPath ? registryPath + '.agents.json' : null) : null;
+  const apiWorkers = channels ? new ApiTaskRunner(board, channels, notifyCollaborators) : null;
+  const testingChannels = new Set<string>();
   const deviceActivity = new DeviceActivity(deviceActivityPath(deviceRegistry.filePath), () => deviceRegistry.listApproved(), options.clock);
   let activityTimer: ReturnType<typeof setInterval> | undefined;
   const connectors = new Map<string, AliveWebSocket>();
+  const runtimeNames = new WeakMap<AliveWebSocket, string>();
   const clients = new Map<string, AliveWebSocket>();
   const socketMeta = new WeakMap<AliveWebSocket, SocketMeta>();
   const activeClaim = new WeakMap<AliveWebSocket, string>();
+  function agentCatalog() {
+    const native = deviceRegistry.listApproved().flatMap(device => {
+      if (device.role !== 'connector' || !device.routeDeviceId) return [];
+      const id = device.routeDeviceId;
+      const socket = connectors.get(id);
+      const runtime = socket && runtimeNames.get(socket);
+      return [{ id, name: device.label || id, aliases: runtime ? [runtime] : [], runtime: runtime ?? '' }];
+    });
+    const remote = (channels?.list() ?? []).filter(c => c.enabled).map(c => ({
+      id: c.id, name: c.name, runtime: c.provider, aliases: c.provider === 'anthropic' ? ['claude','anthropic'] : [c.provider],
+    }));
+    return [...native, ...remote];
+  }
   function clientAuthorized(socket: AliveWebSocket) {
     const meta = socketMeta.get(socket);
     return meta?.role === 'client' && !meta.provisionalLabel && deviceRegistry.isApproved('client', meta.device)
@@ -309,12 +329,20 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
             if (meta.role === 'connector') {
               if (connectors.get(meta.deviceId) !== socket) throw new Error('connector_replaced');
               if (action === 'collab.claim') {
-                const result = board.claim(meta.deviceId, meta.device.id);
+                if (['codex', 'antigravity', 'claude-code'].includes(payload.runtimeName) && runtimeNames.get(socket) !== payload.runtimeName) {
+                  runtimeNames.set(socket, payload.runtimeName);
+                  changed = true;
+                }
+                const result = board.claim(meta.deviceId, meta.device.id, payload.worktrees === true);
                 if (result.assignment) {
                   activeClaim.set(socket, result.assignment.claimId);
                   changed = true;
                 }
                 data = result;
+              } else if (action === 'collab.worktreeReady') {
+                if (!activeClaim.has(socket) || activeClaim.get(socket) !== payload.claimId) throw new Error('collab_claim_mismatch');
+                changed = board.recordWorktree(meta.deviceId, meta.device.id, payload);
+                data = { ok: true };
               } else if (action === 'collab.pollApproval') {
                 if (!activeClaim.has(socket) || activeClaim.get(socket) !== payload.claimId) throw new Error('collab_claim_mismatch');
                 const result = board.pollApproval(meta.deviceId, meta.device.id, payload);
@@ -333,7 +361,28 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               if (accounts && meta.account?.role !== 'owner') throw new Error('account_forbidden');
               data = deviceRegistry.renameConnector(String(payload.deviceId || ''), payload.label);
             } else if (action === 'collab.list') {
-              data = board.list();
+              data = { ...board.list(), agentCatalog: agentCatalog(), ...(channels ? { channels: channels.list(), canManageChannels: meta.account?.role === 'owner' } : {}) };
+            } else if (typeof action === 'string' && action.startsWith('agent.')) {
+              if (!channels || meta.account?.role !== 'owner') throw new Error('account_forbidden');
+              const id = String(payload.id || '');
+              if (testingChannels.has(id) || apiWorkers?.busy(id)) throw new Error('agent_channel_busy');
+              if (action === 'agent.save') {
+                data = { channel: channels.save(payload) };
+                changed = true;
+              } else if (action === 'agent.remove') {
+                if (board.list().projects.some(p => p.members.some(m => m.deviceId === id)
+                  || p.tasks.some(t => t.targetDeviceId === id && (t.status === 'queued' || t.status === 'running')))) {
+                  throw new Error('agent_channel_in_use');
+                }
+                channels.remove(id);
+                data = { ok: true };
+                changed = true;
+              } else if (action === 'agent.test') {
+                if (testingChannels.size >= 4) throw new Error('agent_channel_busy');
+                testingChannels.add(id);
+                try { data = await channels.test(id, AbortSignal.timeout(45_000)); }
+                finally { testingChannels.delete(id); }
+              } else throw new Error('unsupported_relay_action');
             } else if (action === 'collab.deleteProject') {
               const projectId = board.deleteProject(payload.projectId);
               // Once the board is committed, a failed file cleanup is safe to retry.
@@ -345,15 +394,23 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               if (action === 'collab.files.remove' && board.fileInUse(payload.projectId, payload.fileId)) throw new Error('collab_file_in_use');
               data = sharedFiles.handle(action, payload);
               changed = action !== 'collab.files.list';
-            } else if (['collab.createProject', 'collab.configureMember', 'collab.addTask', 'collab.addWorkflow', 'collab.retryTask', 'collab.decideApproval'].includes(action)) {
-              data = board.edit(action, payload, route => deviceRegistry.listApproved()
-                .find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id);
+            } else if (['collab.createProject', 'collab.configureMember', 'collab.addTask', 'collab.addWorkflow', 'collab.addPlan', 'collab.retryTask', 'collab.decideApproval'].includes(action)) {
+              if (action === 'collab.configureMember' && String(payload.deviceId).startsWith('api:') && meta.account?.role !== 'owner') {
+                throw new Error('account_forbidden');
+              }
+              data = board.edit(action, payload, route => route.startsWith('api:')
+                ? channels?.get(route)?.id
+                : deviceRegistry.listApproved().find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id,
+                action === 'collab.addPlan' ? agentCatalog() : []);
               changed = true;
             } else throw new Error('unsupported_relay_action');
             safeSend(socket, { type: 'relay.response', requestId, ok: true, data });
             if (action === 'device.rename') publishPresence();
             if (accounts && typeof action === 'string' && action.startsWith('team.') && action !== 'team.overview') closeInvalidClients();
-            if (changed) notifyCollaborators();
+            if (changed) {
+              notifyCollaborators();
+              apiWorkers?.wake();
+            }
           } catch (error) {
             safeSend(socket, { type: 'relay.response', requestId, ok: false, error: publicError(error) });
           }
@@ -439,6 +496,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
         });
       });
       deviceActivity.flush();
+      apiWorkers?.wake();
       activityTimer = setInterval(() => deviceActivity.flush(), ACTIVITY_INTERVAL_MS);
       activityTimer.unref?.();
       return httpServer.address();
@@ -446,6 +504,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     async close() {
       clearInterval(heartbeat);
       clearInterval(activityTimer);
+      await apiWorkers?.close();
       deviceActivity.stop();
       for (const socket of webSocketServer.clients) socket.close(1001, 'server shutdown');
       await new Promise<void>((resolveClose) => httpServer.close(() => resolveClose()));
@@ -494,6 +553,10 @@ function authenticateSocket({
   let authMode: 'connector-token' | 'device' | 'pairing' | 'linked';
   let sponsor: DeviceAuthProof | null = null;
   if (authType === 'auth.connector' && role === 'connector') {
+    if (deviceId.startsWith('api:')) {
+      socket.close(4406, 'reserved agent route');
+      return false;
+    }
     let expectedProof = '';
     try {
       expectedProof = createConnectorAuthProof(connectorToken, authChallenge, deviceId);

@@ -108,6 +108,8 @@ $bridgeUrl = Resolve-TextSetting 'BRIDGE_URL' 'bridgeUrl' 'ws://127.0.0.1:3300/w
 $deviceId = Resolve-TextSetting 'BRIDGE_DEVICE_ID' 'deviceId' 'personal-pc'
 $deviceLabel = Resolve-TextSetting 'BRIDGE_DEVICE_LABEL' 'deviceLabel' $deviceId
 $antigravityBin = Resolve-TextSetting 'ANTIGRAVITY_BIN' 'antigravityBin' ''
+$collaborationAgent = Resolve-TextSetting 'BRIDGE_COLLAB_AGENT' 'collaborationAgent' $agent
+$claudeBin = Resolve-TextSetting 'CLAUDE_BIN' 'claudeBin' 'claude'
 $antigravityAppDataDir = Resolve-TextSetting 'ANTIGRAVITY_APP_DATA_DIR' 'antigravityAppDataDir' ''
 $browserEndpointFile = Resolve-TextSetting 'BRIDGE_BROWSER_ENDPOINT_FILE' 'browserEndpointFile' ''
 if ($browserEndpointFile -and -not [IO.Path]::IsPathRooted($browserEndpointFile)) {
@@ -254,7 +256,13 @@ if (-not $compiledConnector) {
     throw 'Compiled connector is missing. Run npm run build:node.'
 }
 
-if ($agent -eq 'antigravity') {
+if ($collaborationAgent -eq 'claude-code') {
+    if (-not (([IO.Path]::IsPathRooted($claudeBin) -and (Test-Path -LiteralPath $claudeBin -PathType Leaf)) -or
+        (Get-Command $claudeBin -CommandType Application -ErrorAction SilentlyContinue))) {
+        throw 'Claude Code executable was not found. Install the native CLI or set claudeBin to its absolute path.'
+    }
+}
+elseif ($agent -eq 'antigravity') {
     $localAgy = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
     $hasAgy = ($antigravityBin -and (Test-Path -LiteralPath $antigravityBin -PathType Leaf)) -or
         (Test-Path -LiteralPath $localAgy -PathType Leaf) -or
@@ -300,6 +308,8 @@ else {
     $startInfo.Arguments = if ($processMarker) { "`"$compiledConnectorPath`" $processMarker" } else { "`"$compiledConnectorPath`"" }
     $startInfo.WorkingDirectory = $projectRoot
     $startInfo.UseShellExecute = $false
+    $startInfo.EnvironmentVariables['BRIDGE_COLLAB_AGENT'] = $collaborationAgent
+    $startInfo.EnvironmentVariables['CLAUDE_BIN'] = $claudeBin
     $startInfo.CreateNoWindow = $true
     foreach ($pair in @{ HTTP_PROXY = 'httpProxy'; HTTPS_PROXY = 'httpsProxy'; NO_PROXY = 'noProxy' }.GetEnumerator()) {
         $value = [string](Get-ConfigValue $pair.Value)
