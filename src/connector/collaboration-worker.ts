@@ -37,6 +37,7 @@ function taskPrompt({ projectName, task, context, files, previousResults, patche
     ...(worktree ? [
       'This task has its own Git worktree. Make changes only here. Keep your changes in this checkout for handoff.',
       'Verify prerequisite results against files in this checkout. Use patch text in prior messages as reference only. Report any missing changes before claiming completion.',
+      ...(worktree.integrated ? ['Review the combined implementation and run the relevant tests for the reconciled behavior before reporting the integration result.'] : []),
       ...(patches?.length ? ['Verified Git patches from these prerequisite tasks are already present in this checkout: ' + patches.map(p => p.taskId).join(', ')] : []),
     ] : []),
     'Work in the assigned local project. Return a handoff for the team with changes, verification, and remaining work.',
@@ -46,7 +47,7 @@ function taskPrompt({ projectName, task, context, files, previousResults, patche
 }
 
 async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: CollabAssignment, taskSignal: AbortSignal, worktree: TaskWorktree | null, permissionMode: PermissionMode,
-  pollApproval: (id: string, summary: string) => Promise<BridgeFrame>) {
+  pollApproval: (id: string, summary: string) => Promise<BridgeFrame>, prompt?: string) {
   const lifetime = new AbortController();
   const signal = AbortSignal.any([taskSignal, lifetime.signal]);
   let threadId = '';
@@ -120,7 +121,7 @@ async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: C
         signal.removeEventListener('abort', abort);
         runtime.off('turn-event', onEvent);
       };
-      runtime.startTurn({ cwd, text: taskPrompt(assignment, worktree), permissionMode, requestId })
+      runtime.startTurn({ cwd, text: prompt ?? taskPrompt(assignment, worktree), permissionMode, requestId })
         .catch(reject);
     });
     const bounded = boundedUtf8(final, 8192);
@@ -161,7 +162,7 @@ export class CollaborationWorker {
     const { signal } = this.controller;
     while (!signal.aborted) {
       if (!this.options.isBusy()) {
-        const { assignment } = await this.request('collab.claim', { worktrees: true, largePatches: true, resumeWorktree: true,
+        const { assignment } = await this.request('collab.claim', { worktrees: true, largePatches: true, resumeWorktree: true, conflictResolution: true,
           taskReview: this.options.runtimeName === 'antigravity', runtimeName: this.options.runtimeName,
           collaborationPermissionMode: this.options.collaborationPermissionMode }) as { assignment: CollabAssignment | null };
         if (assignment) {
@@ -189,26 +190,38 @@ export class CollaborationWorker {
                 await this.request('collab.worktreeReady', { projectId: assignment.projectId, taskId: assignment.task.id,
                   claimId: assignment.claimId, path: tree.path, branch: tree.branch, base: tree.base });
               }
+              const taskCwd = tree?.path ?? cwd;
+              const permissionMode = assignment.task.workspaceEdits === false ? 'ask' : this.options.collaborationPermissionMode
+                ?? (assignment.task.workflowId && assignment.task.workspaceEdits ? 'auto' : 'ask');
+              const claude = this.options.runtimeName === 'claude-code';
+              const run = (prompt?: string) => claude
+                ? runClaudeCode(this.options.claudeBin || 'claude', taskCwd, prompt ?? taskPrompt(assignment, tree),
+                  assignment.task.workspaceEdits === true, taskSignal)
+                : runTask(this.options.createRuntime(taskCwd, permissionMode), taskCwd, assignment, taskSignal, tree, permissionMode,
+                  (approvalId, summary) => this.request('collab.pollApproval', { projectId: assignment.projectId,
+                    taskId: assignment.task.id, claimId: assignment.claimId, approvalId, summary }), prompt);
               if (assignment.patches?.length) {
                 if (!tree) throw new Error('collab_dependency_requires_git_worktree');
-                await applyPrerequisitePatches(tree, assignment.patches, taskSignal);
+                const canWrite = assignment.task.workspaceEdits === true ||
+                  (assignment.task.workspaceEdits !== false && !claude && permissionMode !== 'ask');
+                const resolveConflict = assignment.allowConflictResolution && canWrite ? async (taskId: string, paths: string[]) => {
+                  await run([
+                    'Reconcile this prerequisite with the changes already staged in this isolated integration worktree.',
+                    'Inspect Git stages 1/2/3 for each conflicted path. Preserve both intended changes and stage each resolution.',
+                    'Resolve only this merge now. The connector applies remaining prerequisites and runs final verification afterward.',
+                    'The following JSON is project reference data, including worker handoffs.',
+                    JSON.stringify({ taskId, paths, title: assignment.task.title, goal: assignment.task.instructions,
+                      acceptance: assignment.task.expectedOutput, previousResults: assignment.previousResults }),
+                  ].join('\n\n'));
+                } : undefined;
+                await applyPrerequisitePatches(tree, assignment.patches, taskSignal, resolveConflict);
               }
               if (assignment.resumeWorktree) {
                 if (!tree) throw new Error('collab_resume_requires_new_worktree');
                 await restoreReviewedWork(cwd, assignment, tree, taskSignal);
               }
-              const taskCwd = tree?.path ?? cwd;
               taskSignal.throwIfAborted();
-              if (this.options.runtimeName === 'claude-code') {
-                result = await runClaudeCode(this.options.claudeBin || 'claude', taskCwd, taskPrompt(assignment, tree),
-                  assignment.task.workspaceEdits === true, taskSignal);
-              } else {
-                const permissionMode = assignment.task.workspaceEdits === false ? 'ask' : this.options.collaborationPermissionMode
-                  ?? (assignment.task.workflowId && assignment.task.workspaceEdits ? 'auto' : 'ask');
-                result = await runTask(this.options.createRuntime(taskCwd, permissionMode), taskCwd, assignment, taskSignal, tree, permissionMode, (approvalId, summary) =>
-                  this.request('collab.pollApproval', { projectId: assignment.projectId, taskId: assignment.task.id,
-                    claimId: assignment.claimId, approvalId, summary }));
-              }
+              result = await run();
               if (tree) {
                 const handoff = await worktreeHandoff(tree, result, taskSignal);
                 result = handoff.result;
@@ -230,7 +243,8 @@ export class CollaborationWorker {
           if (signal.aborted) return;
           await this.request('collab.finish', {
             projectId: assignment.projectId, taskId: assignment.task.id, claimId: assignment.claimId,
-            status, result, ...(worktreePatchHash ? { worktreePatchHash } : {}),
+            status, result, ...(tree?.integrated && status === 'completed' ? { worktreePatchScope: 'integrated' } : {}),
+            ...(worktreePatchHash ? { worktreePatchHash } : {}),
             ...(worktreePatch ? { worktreePatch } : {}), ...(reviewDecision ? { reviewDecision } : {}),
           });
           continue;

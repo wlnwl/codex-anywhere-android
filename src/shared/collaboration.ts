@@ -31,6 +31,8 @@ export type CollabTask = {
   reviewResumeError?: string;
   worktreeMode?: 'auto' | 'required' | 'off';
   worktree?: { path: string; branch: string; base: string };
+  integration?: true;
+  worktreePatchScope?: 'integrated';
   worktreePatchHash?: string;
   storedWorktreePatch?: boolean;
   approval?: { id: string; summary: string; decision: 'allow' | 'deny' | null };
@@ -60,6 +62,7 @@ export type CollabAssignment = {
   task: CollabTask;
   claimId: string;
   largePatchesSupported?: boolean;
+  allowConflictResolution?: true;
   previousResults: string[];
   review?: CollabReviewEvidence & { taskId: string; title: string; instructions: string; scope?: string; expectedOutput?: string; workflowId?: string };
   resumeWorktree?: CollabTask['worktree'];

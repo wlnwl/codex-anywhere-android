@@ -105,6 +105,49 @@ test('detached native patches survive restart, skip older workers, verify their 
   assert.ok(!existsSync(saved));
 });
 
+test('a verified integration snapshot replaces its ancestors for later native tasks, including an empty resolution', t => {
+  for (const clean of [true, false]) {
+    const dir = mkdtempSync(join(tmpdir(), 'anywhere-integration-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, 'board.json');
+    const key = () => 'key';
+    let board = new CollaborationBoard(path, () => []);
+    const { id: projectId } = board.edit('collab.createProject', { name: 'Integration' }, key).project;
+    const edit = (action: string, payload: Record<string, unknown>) => board.edit('collab.' + action, { projectId, ...payload }, key).project;
+    edit('configureMember', { deviceId: 'native', enabled: true, workspace: '/repo' });
+    const { tasks } = edit('addPlan', { title: 'Build', workflowId: 'b15223b2-60a7-49da-bd72-8cc66ad442d4',
+      workspaceEdits: true, planText: 'One\nTwo' });
+    const [first, second, integration] = tasks;
+    const after = edit('addTask', { title: 'Consumer', worktreeMode: 'required', dependsOnTaskId: integration.id }).tasks.at(-1)!;
+    const saved = JSON.parse(readFileSync(path, 'utf8'));
+    const stored = saved.projects[0].tasks;
+    // A previously created board and a consumer with both the original and integrated inputs.
+    delete stored.find((t: {id:string}) => t.id === integration.id).integration;
+    stored.find((t: {id:string}) => t.id === after.id).prerequisiteIds = [first.id, integration.id, second.id];
+    writeFileSync(path, JSON.stringify(saved));
+    board = new CollaborationBoard(path, () => []);
+    const claim = () => board.claim('native', key(), true, { conflictResolution: true }).assignment!;
+    const base = 'a'.repeat(40);
+    for (const source of [first, second, integration]) {
+      const assignment = claim();
+      assert.equal(assignment.task.id, source.id);
+      const integrates = source.id === integration.id;
+      assert.equal(assignment.allowConflictResolution === true, integrates);
+      const ref = { projectId, taskId: source.id, claimId: assignment.claimId };
+      board.recordWorktree('native', key(), { ...ref, base, branch: 'b', path: '/repo/tree' });
+      const patch = 'diff --git a/a b/a\n+' + source.title + '\n';
+      const finish = { ...ref, status: 'completed', result: 'Done',
+        ...(!(integrates && clean) && { worktreePatch: patch, worktreePatchHash: createHash('sha256').update(patch).digest('hex') }) };
+      if (!integrates) assert.throws(() => board.finish('native', key(), { ...finish, worktreePatchScope: 'integrated' }), /invalid_worktree_patch_scope/);
+      board.finish('native', key(), { ...finish, ...(integrates && { worktreePatchScope: 'integrated' }) });
+    }
+    board = new CollaborationBoard(path, () => []);
+    const downstream = claim();
+    assert.equal(downstream.task.id, after.id);
+    assert.deepEqual((downstream.patches || []).map(item => item.taskId), clean ? [] : [integration.id]);
+  }
+});
+
 test('the plan preview identifies independent scopes, shared paths and explicit or sequential dependencies', () => {
   const steps = parseCollaborationPlan([
     '1. Edit src/backend/login.ts',

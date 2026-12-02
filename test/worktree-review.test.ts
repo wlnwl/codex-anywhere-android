@@ -45,6 +45,33 @@ test('a reviewed retry copies uncommitted files into a fresh worktree and reject
   await assert.rejects(readFile(join(root, 'glossary.txt')), { code: 'ENOENT' });
 });
 
+test('an unresolved retained merge blocks review and restore without touching either checkout', async t => {
+  const { root, job, source, target } = await scenario(t);
+  const options = { cwd: source.path, windowsHide: true, encoding: 'utf8' as const };
+  const blob = execFileSync('git', ['rev-parse', 'HEAD:tracked.txt'], options).trim();
+  const entries = [1, 2, 3].map(stage => '100644 ' + blob + ' ' + stage + '\ttracked.txt').join('\n');
+  execFileSync('git', ['update-index', '--index-info'], { ...options,
+    input: '0 ' + '0'.repeat(blob.length) + '\ttracked.txt\n' + entries + '\n' });
+  job.review = { taskId: job.task.id, title: job.task.title, instructions: '', deviceId: 'dev', reason: 'Disconnected', worktree: source };
+  const review = await reviewFailedTask('unused', root, job, signal);
+  assert.equal(review.reviewDecision, 'blocked');
+  assert.match(review.result, /未解决的合并项/);
+  await assert.rejects(restoreReviewedWork(root, job, target, signal), /conflict_index_unresolved/);
+  assert.equal(execFileSync('git', ['ls-files', '-u'], options).trim().split('\n').length, 3);
+  await assert.rejects(readFile(join(target.path, 'glossary.txt')), { code: 'ENOENT' });
+});
+
+test('a recovered snapshot cannot overwrite different newly reconciled work', async t => {
+  const { root, job, source, target, contents } = await scenario(t);
+  target.integrated = true;
+  await writeFile(join(target.path, 'glossary.txt'), 'fresh merge\n');
+  await assert.rejects(restoreReviewedWork(root, job, target, signal), /retained_changes_differ/);
+  assert.equal(await readFile(join(target.path, 'glossary.txt'), 'utf8'), 'fresh merge\n');
+  assert.equal(await readFile(join(source.path, 'glossary.txt'), 'utf8'), contents);
+  await writeFile(join(target.path, 'glossary.txt'), contents);
+  await restoreReviewedWork(root, job, target, signal);
+});
+
 test('live AGY reviews a real retained diff after an old handoff failure and the approved retry publishes it', {
   skip: process.env.ANYWHERE_LIVE_AGY_REVIEW !== '1', timeout: 150_000,
 }, async t => {

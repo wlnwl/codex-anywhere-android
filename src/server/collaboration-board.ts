@@ -11,7 +11,10 @@ const RESULT_TRUNCATED = '[…truncated…]\n';
 const LOST_WORKER = 'Connector disconnected before reporting a result. Check the local run before retrying.';
 const RELAY_RESTARTED = 'Relay restarted before receiving a result. Check the local run before retrying.';
 
-type Claim = { claimId: string; deviceIdentity: string };
+const planIntegration = 'Integrate the completed steps using their handoffs and patches, verify the acceptance criteria and report remaining conflicts.';
+const workflowIntegration = 'Integrate all contributor changes in this workspace. Use the handoffs and patches, resolve overlaps, run the acceptance checks and report outstanding conflicts.';
+
+type Claim = { claimId: string; deviceIdentity: string; allowConflictResolution?: true };
 type BoardState = {
   version: 1;
   projects: CollabProject[];
@@ -94,6 +97,7 @@ function requeue(task: CollabTask) {
   task.status = 'queued';
   delete task.worktree;
   delete task.worktreePatchHash;
+  delete task.worktreePatchScope;
   delete task.storedWorktreePatch;
   delete task.resumeAfterReviewId;
   task.deviceId = null;
@@ -112,8 +116,16 @@ function handoffPatch(task: CollabTask, result: string, hash: string) {
       createHash('sha256').update(content).digest('hex') === hash) return content;
 }
 
+function isIntegration(project: CollabProject, task: CollabTask) {
+  if (task.integration) return true;
+  // Boards created before the explicit role have the server-generated title, scope and same-workflow prerequisites.
+  return !!task.workflowId && task.title.endsWith(' · 集成 / Integration') &&
+    (task.scope === planIntegration || task.scope === workflowIntegration) && (task.prerequisiteIds?.length ?? 0) >= 2 &&
+    task.prerequisiteIds!.every(id => project.tasks.some(parent => parent.id === id && parent.workflowId === task.workflowId));
+}
+
 function prerequisitePatchTasks(project: CollabProject, current: CollabTask) {
-  const patches: Array<CollabTask & { worktree: NonNullable<CollabTask['worktree']>; worktreePatchHash: string }> = [];
+  const ordered: CollabTask[] = [];
   const visited = new Set<string>();
   const tasks = new Map(project.tasks.map(task => [task.id, task]));
   function visit(id: string) {
@@ -122,20 +134,32 @@ function prerequisitePatchTasks(project: CollabProject, current: CollabTask) {
     const task = tasks.get(id);
     if (task?.status !== 'completed') return;
     taskPrerequisites(task).forEach(visit);
-    if (!task.worktreePatchHash || !task.worktree) return;
-    patches.push({ ...task, worktree: task.worktree, worktreePatchHash: task.worktreePatchHash });
+    ordered.push(task);
   }
   taskPrerequisites(current).forEach(visit);
-  return patches;
+
+  // A resolved integration publishes its whole tree relative to the base, including deliberate reversions.
+  const covered = new Set<string>();
+  function cover(id: string) {
+    if (covered.has(id)) return;
+    covered.add(id);
+    const parent = tasks.get(id);
+    if (parent) taskPrerequisites(parent).forEach(cover);
+  }
+  const snapshots = ordered.filter(task => task.worktreePatchScope === 'integrated');
+  for (const snapshot of snapshots) taskPrerequisites(snapshot).forEach(cover);
+  return [...snapshots, ...ordered.filter(task => task.worktreePatchScope !== 'integrated')].filter(
+    (task): task is CollabTask & { worktree: NonNullable<CollabTask['worktree']>; worktreePatchHash: string } =>
+      !covered.has(task.id) && !!task.worktree && !!task.worktreePatchHash);
 }
 
-function previousResults(project: CollabProject, current: CollabTask, materialized: Set<string>) {
+function previousResults(project: CollabProject, current: CollabTask, materializesPatches: boolean) {
   const dependencies = taskPrerequisites(current);
   if (current.workflowId || current.targetDeviceId?.startsWith('api:')) {
     // Each result is bounded on receipt. Preserve every worker's complete handoff and patch.
     return dependencies.map(id => {
       const previous = getTask(project, id);
-      const result = materialized.has(id) && !previous.storedWorktreePatch ? previous.result.slice(0, previous.result.lastIndexOf('\n\n```diff\n')) : previous.result;
+      const result = materializesPatches && previous.worktreePatchHash && !previous.storedWorktreePatch ? previous.result.slice(0, previous.result.lastIndexOf('\n\n```diff\n')) : previous.result;
       return [previous.title, previous.scope, result].filter(Boolean).join('\n');
     });
   }
@@ -292,9 +316,9 @@ export class CollaborationBoard {
             workspaceEdits: target?.startsWith('api:') ? false : workspaceEdits, worktreeMode: target?.startsWith('api:') ? 'off' : mode,
             prerequisiteIds: prerequisites });
         }
-        if (integrate) project.tasks.push({ ...task, workflowId, workspaceEdits, worktreeMode: targetDeviceId?.startsWith('api:') ? 'off' : mode,
+        if (integrate) project.tasks.push({ ...task, workflowId, integration: true, workspaceEdits, worktreeMode: targetDeviceId?.startsWith('api:') ? 'off' : mode,
           expectedOutput, prerequisiteIds: taskIds, title: task.title + ' · 集成 / Integration',
-          scope: 'Integrate the completed steps using their handoffs and patches, verify the acceptance criteria and report remaining conflicts.' });
+          scope: planIntegration });
       } else if (action === 'collab.addWorkflow') {
         const parts = payload.parts;
         if (!Array.isArray(parts) || parts.length < 2 || parts.length > 8 || !targetDeviceId) throw new Error('collab_invalid_workflow');
@@ -310,8 +334,8 @@ export class CollaborationBoard {
             worktreeMode: device.startsWith('api:') ? 'off' : mode,
             targetDeviceId: device, title: task.title + ' · ' + (seen.size) };
         });
-        project.tasks.push(...contributors, { ...task, workflowId, expectedOutput, title: task.title + ' · ' + '集成 / Integration',
-          scope: 'Integrate all contributor changes in this workspace. Use the handoffs and patches, resolve overlaps, run the acceptance checks and report outstanding conflicts.',
+        project.tasks.push(...contributors, { ...task, workflowId, integration: true, expectedOutput, title: task.title + ' · ' + '集成 / Integration',
+          scope: workflowIntegration,
           prerequisiteIds: contributors.map(item => item.id) });
       } else project.tasks.push(task);
     } else if (action === 'collab.decideApproval') {
@@ -335,7 +359,7 @@ export class CollaborationBoard {
     return { project };
   }
 
-  claim(deviceId: string, deviceIdentity: string, supportsWorktrees = true, capabilities: { taskReview?: boolean; largePatches?: boolean; resumeWorktree?: boolean } = {}): { assignment: CollabAssignment | null; changed?: boolean } {
+  claim(deviceId: string, deviceIdentity: string, supportsWorktrees = true, capabilities: { taskReview?: boolean; largePatches?: boolean; resumeWorktree?: boolean; conflictResolution?: boolean } = {}): { assignment: CollabAssignment | null; changed?: boolean } {
     const { taskReview: canReview, largePatches: supportsLargePatches = true, resumeWorktree: supportsResume = true } = capabilities;
     let selected: { project: CollabProject; task: CollabTask; workspace: string } | undefined;
     for (const project of this.state.projects) {
@@ -371,12 +395,14 @@ export class CollaborationBoard {
     const project = getProject(state, selected.project.id);
     const task = getTask(project, selected.task.id);
     const claimId = randomUUID();
-    state.claims[task.id] = { claimId, deviceIdentity };
+    const materializesPatches = !deviceId.startsWith('api:') && (task.worktreeMode === 'auto' || task.worktreeMode === 'required');
+    const allowConflictResolution = !!capabilities.conflictResolution && materializesPatches && task.workspaceEdits !== false && isIntegration(project, task);
+    state.claims[task.id] = { claimId, deviceIdentity, ...(allowConflictResolution && { allowConflictResolution: true }) };
     task.status = 'running';
     task.deviceId = deviceId;
     task.updatedAt = Date.now();
     let patches: NonNullable<CollabAssignment['patches']> = [];
-    if (!deviceId.startsWith('api:') && (task.worktreeMode === 'auto' || task.worktreeMode === 'required')) {
+    if (materializesPatches) {
       try {
         patches = prerequisitePatchTasks(project, task).map(parent => {
           const hash = parent.worktreePatchHash;
@@ -400,11 +426,11 @@ export class CollaborationBoard {
     const review = source && task.reviewEvidence ? { taskId: source.id, title: source.title, instructions: source.instructions,
       scope: source.scope, expectedOutput: source.expectedOutput, workflowId: source.workflowId, ...task.reviewEvidence } : undefined;
     const reviewed = task.resumeAfterReviewId ? getTask(project, task.resumeAfterReviewId) : undefined;
-    const previous = review ? [] : previousResults(project, task, new Set(patches.map(patch => patch.taskId)));
+    const previous = review ? [] : previousResults(project, task, materializesPatches);
     if (reviewed) previous.push(JSON.stringify({ failedAttempt: reviewed.reviewEvidence, reviewerHandoff: reviewed.result }));
     const resumeWorktree = reviewed?.reviewEvidence?.deviceId === deviceId ? reviewed.reviewEvidence.worktree : undefined;
     const assignment: CollabAssignment = { projectId: project.id, projectName: project.name, workspace: selected.workspace, ...(supportsLargePatches && { largePatchesSupported: true }),
-      context: project.context, task, claimId, files, ...(patches.length ? { patches } : {}),
+      ...(allowConflictResolution && { allowConflictResolution: true }), context: project.context, task, claimId, files, ...(patches.length ? { patches } : {}),
       ...(review && { review }), ...(resumeWorktree && { resumeWorktree }), previousResults: previous };
     if (Buffer.byteLength(JSON.stringify(assignment)) + 256 > MAX_FRAME_BYTES) {
       failTask(task, 'collab_dependency_patches_too_large');
@@ -476,6 +502,10 @@ export class CollaborationBoard {
     if (existing.reviewOfTaskId && status === 'completed' ? decision !== 'retry' && decision !== 'blocked' : decision !== undefined) {
       throw new Error('collab_invalid_review_decision');
     }
+    const scope = payload.worktreePatchScope;
+    if (scope !== undefined && (scope !== 'integrated' || !claim.allowConflictResolution || !existing.worktree || status !== 'completed')) {
+      throw new Error('collab_invalid_worktree_patch_scope');
+    }
     const hash = payload.worktreePatchHash;
     const detached = payload.worktreePatch;
     if (detached !== undefined && (typeof detached !== 'string' || !existing.worktree || !detached.startsWith('diff --git ') ||
@@ -483,7 +513,7 @@ export class CollaborationBoard {
         createHash('sha256').update(detached).digest('hex') !== hash)) throw new Error('collab_invalid_worktree_patch');
     if (hash !== undefined && (status !== 'completed' || deviceId.startsWith('api:') ||
         typeof hash !== 'string' || (detached === undefined && !handoffPatch(existing, result, hash)))) throw new Error('collab_invalid_worktree_patch');
-    if (existing.status === status && existing.result === result && existing.worktreePatchHash === hash && existing.reviewDecision === decision) return { ok: true };
+    if (existing.status === status && existing.result === result && existing.worktreePatchHash === hash && existing.reviewDecision === decision && existing.worktreePatchScope === scope) return { ok: true };
     if (existing.status !== 'running') throw new Error('collab_task_not_running');
     const state = structuredClone(this.state);
     const project = getProject(state, payload.projectId);
@@ -491,6 +521,7 @@ export class CollaborationBoard {
     task.status = status;
     delete task.approval;
     task.result = result;
+    if (scope === 'integrated') task.worktreePatchScope = scope;
     if (typeof hash === 'string') task.worktreePatchHash = hash;
     if (typeof detached === 'string') {
       if (this.path) {

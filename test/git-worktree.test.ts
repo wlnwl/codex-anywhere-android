@@ -147,9 +147,9 @@ test('auto detects non-Git projects, required needs Git and discovery never broa
   await assert.rejects(prepareTaskWorktree(copy, assignment('broken'), signal, store), /git_worktree_required/);
 });
 
-async function runJob(job: CollabAssignment, root: string, store: string, edit: (path: string) => Promise<void>) {
+async function runJob(job: CollabAssignment, root: string, store: string, edit: (path: string, prompt: string) => Promise<void>) {
   job.workspace = root;
-  job.task.workspaceEdits = true;
+  job.task.workspaceEdits ??= true;
   let report: BridgeFrame | undefined;
   let accepted: BridgeFrame | undefined;
   const worker = new CollaborationWorker({ allowedRoots: [root], collaborationRoots: [root], worktreeStore: store,
@@ -161,8 +161,8 @@ async function runJob(job: CollabAssignment, root: string, store: string, edit: 
         async ensureStarted() {}
         async startTurn(opts: BridgeFrame) {
           assert.equal(opts.cwd, cwd);
-          assert.equal(opts.permissionMode, 'auto');
-          await edit(cwd);
+          assert.equal(opts.permissionMode, job.task.workspaceEdits ? 'auto' : 'ask');
+          await edit(cwd, opts.text);
           this.emit('turn-event', { event: 'turn.final', requestId: opts.requestId, payload: { text: 'done' } });
           this.emit('turn-event', { event: 'turn.ended', requestId: opts.requestId, payload: { reason: 'completed' } });
           return { threadId: 'fixture' };
@@ -174,7 +174,10 @@ async function runJob(job: CollabAssignment, root: string, store: string, edit: 
       }();
     },
     send(frame) {
-      if (frame.action === 'collab.claim') assert.equal(frame.payload.worktrees, true);
+      if (frame.action === 'collab.claim') {
+        assert.equal(frame.payload.worktrees, true);
+        assert.equal(frame.payload.conflictResolution, true);
+      }
       if (frame.action === 'collab.finish') report = frame.payload;
       queueMicrotask(() => {
         if (frame.action === 'collab.worktreeReady') {
@@ -232,4 +235,51 @@ test('oversized patches retain the native checkout and block completion; non-Git
   const blocked = await runJob(nonGit, temp, store, async () => { throw new Error('unexpected_runtime'); });
   assert.equal(blocked.status, 'failed');
   assert.equal(blocked.result, 'collab_dependency_requires_git_worktree');
+});
+
+test('a writable integrator resolves each three-way merge before later prerequisites and publishes its full snapshot', async t => {
+  const { root, store } = await fixture(t);
+  const patches: NonNullable<CollabAssignment['patches']> = [];
+  for (const id of ['ours', 'theirs', 'last']) {
+    const source = await prepareTaskWorktree(root, assignment(id), signal, store);
+    assert.ok(source);
+    await writeFile(join(source.path, id === 'last' ? 'last.txt' : 'tracked.txt'), id + '\n');
+    const handoff = await worktreeHandoff(source, id, signal);
+    patches.push({ taskId: id, base: source.base, content: handoff.result.match(/`{3}diff\n([\s\S]*)`{3}$/)![1] });
+  }
+  for (const scenario of ['ok', 'unresolved', 'markers', 'markers-at-finish', 'read-only', 'ordinary']) {
+    const job = assignment(scenario);
+    job.allowConflictResolution = scenario === 'ordinary' ? undefined : true;
+    job.task.workspaceEdits = scenario !== 'read-only';
+    job.patches = patches;
+    let turns = 0;
+    const report = await runJob(job, root, store, async (cwd, prompt) => {
+      turns++;
+      if (turns === 1) {
+        assert.match(prompt, /"paths":\["tracked.txt"\]/);
+        assert.equal(command(cwd, 'ls-files', '-u').split('\n').length, 3);
+        if (scenario === 'unresolved') return;
+        if (scenario !== 'markers') await writeFile(join(cwd, 'tracked.txt'), 'ours and theirs\n');
+        command(cwd, 'add', '--', 'tracked.txt');
+      } else {
+        assert.equal(await readFile(join(cwd, 'last.txt'), 'utf8'), 'last\n');
+        if (scenario === 'markers-at-finish') await writeFile(join(cwd, 'new.txt'), '<<<<<<< unresolved\n');
+      }
+    });
+    if (scenario === 'ok') {
+      assert.equal(turns, 2);
+      assert.equal(report.status, 'completed');
+      assert.equal(report.worktreePatchScope, 'integrated');
+      assert.match(report.result, /-initial\n\+ours and theirs/);
+      assert.match(report.result, /diff --git a\/last.txt/);
+    } else {
+      assert.equal(report.status, 'failed');
+      assert.equal(report.worktreePatchScope, undefined);
+      if (scenario === 'ordinary' || scenario === 'read-only') {
+        assert.equal(turns, 0);
+        assert.match(report.result, /collab_dependency_patch_conflict/);
+      } else assert.match(report.result, /collab_conflict_(?:index_unresolved|markers_remain)/);
+    }
+  }
+  assert.equal(command(root, 'status', '--porcelain'), '');
 });

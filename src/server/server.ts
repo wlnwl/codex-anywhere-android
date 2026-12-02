@@ -341,6 +341,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                 const result = board.claim(meta.deviceId, meta.device.id, payload.worktrees === true, {
                   taskReview: payload.runtimeName === 'antigravity' && payload.taskReview === true,
                   largePatches: payload.largePatches === true, resumeWorktree: payload.resumeWorktree === true,
+                  conflictResolution: payload.conflictResolution === true,
                 });
                 if (result.assignment) activeClaim.set(socket, result.assignment.claimId);
                 if (result.assignment || result.changed) changed = true;

@@ -9,8 +9,8 @@ import { COLLAB_PATCH_MAX_BYTES, type CollabAssignment } from '../shared/collabo
 
 const run = promisify(execFile);
 const inlineBudget = 16 * 1024;
-export type TaskWorktree = { path: string; branch: string; base: string; gitDir: string; inheritedTree?: string };
-type GitError = Error & { code?: string | number; stderr?: Buffer };
+export type TaskWorktree = { path: string; branch: string; base: string; gitDir: string; inheritedTree?: string; integrated?: boolean };
+type GitError = Error & { code?: string | number; stderr?: Buffer; stdout?: Buffer };
 type GitOptions = { maxBuffer?: number; index?: string; input?: string | Buffer };
 
 // Housekeeping must use this checkout even if the connector was launched from a Git hook.
@@ -79,7 +79,26 @@ export async function prepareTaskWorktree(cwd: string, assignment: CollabAssignm
   return { path, base, branch, gitDir };
 }
 
-export async function applyPrerequisitePatches(tree: TaskWorktree, patches: NonNullable<CollabAssignment['patches']>, signal: AbortSignal) {
+async function unmergedFiles(tree: TaskWorktree, signal: AbortSignal) {
+  const result = await git(tree.path, ['--git-dir', tree.gitDir, '--work-tree', tree.path,
+    'diff', '--name-only', '--diff-filter=U', '-z'], signal);
+  return result.stdout.toString().split('\0').filter(Boolean);
+}
+
+async function checkConflictMarkers(tree: TaskWorktree, signal: AbortSignal, index?: string) {
+  try {
+    await git(tree.path, ['--git-dir', tree.gitDir, '--work-tree', tree.path, 'diff', '--no-color', '--check', tree.base, '--', '.'],
+      signal, { index });
+  } catch (error) {
+    signal.throwIfAborted();
+    const failure = error as GitError;
+    if (failure.stdout?.includes('leftover conflict marker')) throw new Error('collab_conflict_markers_remain');
+    if (failure.code !== 2) throw error; // Other --check warnings, e.g. whitespace, do not change merge status.
+  }
+}
+
+export async function applyPrerequisitePatches(tree: TaskWorktree, patches: NonNullable<CollabAssignment['patches']>, signal: AbortSignal,
+  resolveConflict?: (taskId: string, paths: string[]) => Promise<void>) {
   const unique = new Map<string, string>();
   for (const { taskId, base, content } of patches) {
     if (base !== tree.base) throw new Error('collab_dependency_base_mismatch: ' + taskId);
@@ -96,25 +115,44 @@ export async function applyPrerequisitePatches(tree: TaskWorktree, patches: NonN
     } catch {
       signal.throwIfAborted();
       try { await git(tree.path, [...apply, '--reverse', '--check', '-'], signal, { input }); }
-      catch { signal.throwIfAborted(); throw new Error('collab_dependency_patch_conflict: ' + taskId); }
+      catch {
+        signal.throwIfAborted();
+        if (!resolveConflict) throw new Error('collab_dependency_patch_conflict: ' + taskId);
+        tree.integrated = true;
+        delete tree.inheritedTree;
+        try { await git(tree.path, [...apply, '--3way', '-'], signal, { input }); }
+        catch (error) {
+          signal.throwIfAborted();
+          const files = await unmergedFiles(tree, signal);
+          const failure = error as GitError;
+          if (failure.code !== 1 || !files.length || /^error: /m.test(failure.stderr?.toString() ?? '')) {
+            throw new Error('collab_dependency_patch_conflict: ' + taskId);
+          }
+          await resolveConflict(taskId, files);
+          if ((await unmergedFiles(tree, signal)).length) throw new Error('collab_conflict_index_unresolved');
+          await checkConflictMarkers(tree, signal);
+        }
+      }
       continue;
     }
     await git(tree.path, [...apply, '-'], signal, { input });
   }
-  // Descendants replay ancestors in dependency order. Publish only this task's incremental edits.
-  tree.inheritedTree = (await git(tree.path, [...repo, 'write-tree'], signal)).stdout.toString().trim();
+  // Cleanly replayed dependencies become the baseline for a delta. A three-way resolution needs a full snapshot.
+  if (!tree.integrated) tree.inheritedTree = (await git(tree.path, [...repo, 'write-tree'], signal)).stdout.toString().trim();
 }
 
-export async function captureWorktreePatch(tree: TaskWorktree, baseline: string, signal: AbortSignal) {
+export async function captureWorktreePatch(tree: TaskWorktree, baseline: string, signal: AbortSignal, requireResolved = tree.integrated) {
   // Start with the actual staging state and mark untracked, non-ignored files as intent-to-add
   // in a private index. The worker's real index and user-created commits stay untouched.
   if (relative(tree.path, await realpath(tree.path))) throw new Error('collab_git_worktree_moved');
+  if (requireResolved && (await unmergedFiles(tree, signal)).length) throw new Error('collab_conflict_index_unresolved');
   const repository = ['--git-dir', tree.gitDir, '--work-tree', tree.path];
   const temp = await mkdtemp(join(tree.gitDir, 'ai-index-'));
   const index = join(temp, 'index');
   try {
     await copyFile(join(tree.gitDir, 'index'), index);
     await git(tree.path, [...repository, 'add', '--intent-to-add', '--all', '--', '.'], signal, { index });
+    if (requireResolved) await checkConflictMarkers(tree, signal, index);
     return (await git(tree.path, [...repository, 'diff', '--no-color', '--binary', '--no-ext-diff', '--no-textconv',
       '--src-prefix=a/', '--dst-prefix=b/', baseline, '--', '.'], signal, { index, maxBuffer: COLLAB_PATCH_MAX_BYTES })).stdout;
   } finally {

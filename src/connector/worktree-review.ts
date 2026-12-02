@@ -39,8 +39,13 @@ async function retainedWorktree(cwd: string, record: NonNullable<CollabTask['wor
 export async function restoreReviewedWork(cwd: string, assignment: CollabAssignment, tree: TaskWorktree, signal: AbortSignal) {
   const source = await retainedWorktree(cwd, assignment.resumeWorktree!, assignment.projectId, assignment.task.workflowId ?? assignment.task.id, signal);
   if (source.base !== tree.base || !relative(source.path, tree.path)) throw new Error('collab_resume_worktree_mismatch');
-  const patch = await captureWorktreePatch(source, tree.inheritedTree ?? tree.base, signal);
+  const patch = await captureWorktreePatch(source, tree.inheritedTree ?? tree.base, signal, true);
   if (patch.length) {
+    if (tree.integrated) {
+      const merged = await captureWorktreePatch(tree, tree.base, signal);
+      if (!merged.equals(patch)) throw new Error('collab_retained_changes_differ_from_resolved_integration');
+      return;
+    }
     const apply = ['--git-dir', tree.gitDir, '--work-tree', tree.path, 'apply', '--index', '--whitespace=nowarn'];
     await git(tree.path, [...apply, '--check', '-'], signal, { input: patch });
     await git(tree.path, [...apply, '-'], signal, { input: patch });
@@ -55,7 +60,7 @@ export async function reviewFailedTask(bin: string, cwd: string, assignment: Col
   if (review.worktree) {
     try {
       const tree = await retainedWorktree(cwd, review.worktree, assignment.projectId, review.workflowId ?? review.taskId, signal);
-      const patch = await captureWorktreePatch(tree, tree.base, signal);
+      const patch = await captureWorktreePatch(tree, tree.base, signal, true);
       const excerpt = boundedUtf8(patch.toString('utf8'), 64 * 1024);
       const files = (await git(tree.path, ['--no-optional-locks', 'status', '--short', '--untracked-files=all', '--ignore-submodules=all'], signal)).stdout;
       const utf8 = isUtf8(patch);
@@ -79,6 +84,10 @@ export async function reviewFailedTask(bin: string, cwd: string, assignment: Col
         status: boundedUtf8(files.toString(), 8192).text, diffExcerpt: excerpt.text, excerptTruncated: excerpt.truncated });
     } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof Error && ['collab_conflict_index_unresolved', 'collab_conflict_markers_remain'].includes(error.message)) {
+        const reason = error.message === 'collab_conflict_index_unresolved' ? 'Git 索引中仍有未解决的合并项' : '文件中仍有未清除的 Git 冲突标记';
+        return { reviewDecision: 'blocked', result: 'BLOCKED\n' + reason + '。请查看保留工作树并解决冲突后再重试。\n' + review.worktree.path };
+      }
       blocker = (error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
         ? '保留工作树的差异或状态超过自动复查容量，必须导出并核对现场。'
         : '此节点无法核对同一仓库内登记的原工作树、分支与基准。请在保留工作树的设备上复查。';
