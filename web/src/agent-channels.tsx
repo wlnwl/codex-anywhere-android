@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { agentProviders, type AgentProvider } from '../../src/shared/agent-providers';
+import { agentProviders, isBotArkProvider, type AgentProvider } from '../../src/shared/agent-providers';
 import type { CollabProject } from '../../src/shared/collaboration';
 import { t } from './i18n';
 
@@ -83,7 +83,7 @@ export function AgentChannelsPanel({ channels, project, request, online, refresh
         <div className="collab-channel-actions">
           {project && !joined && <button type="button" disabled={disabled || !c.enabled} onClick={() => void perform(() => join(c, project))}>
             {t(`加入“${project.name}”`, `Add to ${project.name}`)}</button>}
-          <button type="button" disabled={disabled} onClick={() => edit(c)}>{t('编辑', 'Edit')}</button>
+          {!isBotArkProvider(c.provider) && <button type="button" disabled={disabled} onClick={() => edit(c)}>{t('编辑', 'Edit')}</button>}
           <button type="button" disabled={disabled || !c.enabled} onClick={() => void perform(async () => {
             await request('agent.test', { id: c.id }); setMessage(t('模型已返回测试响应。', 'The model answered the test request.'));
           })}>{t('测试模型', 'Test model')}</button>
@@ -100,12 +100,13 @@ export function AgentChannelsPanel({ channels, project, request, online, refresh
     {editing && <form className="collab-fields" key={editing} onSubmit={save}>
       <label>{t('通道名称', 'Channel name')}<input disabled={disabled} required name="name" maxLength={80} defaultValue={current?.name} /></label>
       <label>{t('服务商', 'Provider')}<select name="provider" value={provider} disabled={disabled} onChange={event => setProvider(event.target.value as AgentProvider)}>
-        {Object.entries(agentProviders).map(([id, preset]) => <option key={id} value={id}>{preset.label}</option>)}</select></label>
+        {Object.entries(agentProviders).filter(([id]) => !isBotArkProvider(id)).map(([id, preset]) => <option key={id} value={id}>{preset.label}</option>)}</select></label>
       {current?.models ? <label>{t('默认模型', 'Default model')}<select required disabled={disabled} name="model" defaultValue={current.model}>
         {current.models.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
-        : <label>{t('模型 ID', 'Model ID')}<input required disabled={disabled} name="model" defaultValue={current?.model} autoComplete="off" /></label>}
-      <label>{t('API 基础地址（留空使用官方地址）', 'API base URL (optional for official providers)')}<input key={provider} type="url" disabled={disabled} name="baseUrl"
+        : <label>{provider === 'dot' ? t('Dot 事件频道', 'Dot event channel') : t('模型 ID', 'Model ID')}<input key={provider} required disabled={disabled} name="model" defaultValue={current?.provider === provider ? current.model : provider === 'dot' ? 'default' : ''} autoComplete="off" /></label>}
+      <label>{provider === 'dot' ? t('dots-bridge 应用 API 根地址', 'dots-bridge application API root') : t('API 基础地址（留空使用官方地址）', 'API base URL (optional for official providers)')}<input key={provider} type="url" required={provider === 'dot'} disabled={disabled} name="baseUrl"
         defaultValue={current?.provider === provider ? current.baseUrl : ''} placeholder={agentProviders[provider].baseUrl} /></label>
+      {provider === 'dot' && <p className="collab-help">{t('使用已订阅 app.message.created 的频道，并填写该桥的应用 API Key。', 'Use a channel subscribed to app.message.created and the application API key for that bridge.')}</p>}
       <label>{current?.provider === provider ? t('更换 API Key（留空保留）', 'Replace API key (leave blank to keep)') : 'API Key'}
         <input key={provider} disabled={disabled} type="password" required={current?.provider !== provider} name="apiKey" autoComplete="new-password" /></label>
       <label className="collab-check"><input type="checkbox" disabled={disabled} name="enabled" checked={enabled} onChange={e => setEnabled(e.target.checked)} />{t('启用通道', 'Enable channel')}</label>

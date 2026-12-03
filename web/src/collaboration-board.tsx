@@ -3,6 +3,8 @@ import type { CollabMember, CollabProject } from '../../src/shared/collaboration
 import { CollaborationRoom } from './collaboration-room';
 import { CollaborationFiles } from './collaboration-files';
 import { AgentChannelsPanel, type Channel } from './agent-channels';
+import { BotArkPanel } from './botark-panel';
+import { isBotArkProvider } from '../../src/shared/agent-providers';
 import { LocalAgentPanel, WorkerForm } from './local-agent-panel';
 import { CollaborationPermissions, CollaborationPlanForm, CollaborationWebSearch, selectedWorkspaceEdits } from './collaboration-plan-form';
 import { environmentDisplayName, type EnvironmentLabels } from './execution-environments';
@@ -13,7 +15,7 @@ type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<
 type Commit = (action: string, payload: Record<string, unknown>) => Promise<CollabProject | undefined>;
 type Devices = { deviceIds: string[]; onlineIds: string[]; labels: EnvironmentLabels };
 type CatalogEntry = { id: string; name: string; aliases: string[]; runtime: string; collaborationPermissionMode?: string; webSearch?: boolean };
-type BoardView = 'board' | 'local' | 'api';
+type BoardView = 'board' | 'local' | 'api' | 'botark';
 type BoardProps = Devices & { view: BoardView; setView: (view: BoardView) => void; isOwner: boolean; request: Request; revision: number; relayOnline: boolean; onClose: () => void };
 
 function errorLabel(err: unknown) {
@@ -132,6 +134,7 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
         {view !== 'board' && <nav className="collab-connect-nav" aria-label={t('Agent 接入方式', 'Agent connection type')}>
           <button type="button" aria-pressed={view === 'local'} onClick={() => setView('local')}>{t('本地 Agent', 'Local agent')}</button>
           {canManageChannels && <button type="button" aria-pressed={view === 'api'} onClick={() => setView('api')}>{t('模型 API', 'Model API')}</button>}
+          {canManageChannels && <button type="button" aria-pressed={view === 'botark'} onClick={() => setView('botark')}>Muse / Dot</button>}
           <button type="button" onClick={() => setView('board')}>{t('返回协作工作台', 'Back to team workspace')}</button>
         </nav>}
         {projects.length > 0 && <div className="collab-project-nav">
@@ -146,6 +149,8 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
         {view === 'api' && canManageChannels && <AgentChannelsPanel key={view + (creating ? 'new-project' : project?.id ?? '')}
           channels={channels} project={creating ? undefined : project} initialOpen={view === 'api'}
           request={request} online={relayOnline} refresh={() => setRefresh(value => value + 1)} />}
+        {view === 'botark' && (canManageChannels ? <BotArkPanel project={project} channels={channels} request={request} online={relayOnline}
+          refresh={() => setRefresh(v => v + 1)} /> : <p>{t('请由团队管理员连接个人助手。', 'A team owner can connect personal assistants.')}</p>)}
         {view === 'local' && <LocalAgentPanel request={request} isOwner={isOwner} online={relayOnline}
           onApproved={id => {setSelectedWorker(id); setRefresh(value => value + 1);}} />}
         {missingProject && !creating ? <section className="collab-section" role="status">
@@ -168,15 +173,15 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
             </section>
           : view === 'board' && <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
               labels={labels} busy={busy} commit={commit} request={request} revision={revision}
-              channels={channels} catalog={catalog} canManageChannels={canManageChannels} connectAgent={() => setView('local')} refresh={() => setRefresh(value => value + 1)} />}
+              channels={channels} catalog={catalog} canManageChannels={canManageChannels} connectAgent={() => setView('local')} connectPersonal={() => setView('botark')} refresh={() => setRefresh(value => value + 1)} />}
       </>}
     </div>
   </main>;
 }
 
-function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, catalog, canManageChannels, refresh, connectAgent }: Devices & {
+function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, catalog, canManageChannels, refresh, connectAgent, connectPersonal }: Devices & {
   project: CollabProject; busy: boolean; commit: Commit; request: Request; revision: number;
-  channels: Channel[]; catalog: CatalogEntry[]; canManageChannels: boolean; refresh: () => void; connectAgent: () => void;
+  channels: Channel[]; catalog: CatalogEntry[]; canManageChannels: boolean; refresh: () => void; connectAgent: () => void; connectPersonal: () => void;
 }) {
   const [tab, setTab] = useState<'room' | 'tasks' | 'settings'>('room');
   const [taskDraft, setTaskDraft] = useState<{ text: string; target?: string }>();
@@ -201,9 +206,13 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
     return channels.some(c => c.id !== id && c.name === channel.name)
       ? channel.name + ' · ' + id.replace(/^api:/, '').slice(0, 8) : channel.name;
   };
-  const availability = (id: string) => id.startsWith('api:')
-    ? (channels.some(c => c.id === id && c.enabled) ? t('API 已启用', 'API enabled') : t('API 已暂停', 'API paused'))
-    : (onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline'));
+  const availability = (id: string) => {
+    const channel = channels.find(c => c.id === id);
+    if (!channel) return onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline');
+    if (!channel.enabled) return t('通道已暂停', 'Channel paused');
+    if (isBotArkProvider(channel.provider)) return t('已绑定 BotArk 账号', 'BotArk account linked');
+    return channel.provider === 'dot' ? t('已配置事件桥', 'Event bridge configured') : t('API 已启用', 'API enabled');
+  };
   const tasks = project.tasks.filter(task => !task.roomMessageId).sort((a, b) => b.createdAt - a.createdAt);
 
   async function submitTask(event: FormEvent<HTMLFormElement>) {
@@ -251,8 +260,9 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
           {label}{value === 'tasks' && <span>{tasks.length}</span>}</button>)}
     </nav>
     <div hidden={tab !== 'room'}><CollaborationRoom project={project} busy={busy} commit={commit} assign={assignMessage}
-      configure={() => setTab('settings')} agents={catalog.filter(agent => enabledMembers.some(member => member.deviceId === agent.id)).map(agent => ({
-        ...agent, name: name(agent.id), availability: availability(agent.id), online: onlineIds.includes(agent.id) || agent.id.startsWith('api:'),
+      configure={() => setTab('settings')} connectPersonal={canManageChannels ? connectPersonal : undefined}
+      agents={catalog.filter(agent => enabledMembers.some(member => member.deviceId === agent.id)).map(agent => ({
+        ...agent, name: name(agent.id), availability: availability(agent.id), online: onlineIds.includes(agent.id),
       }))} /></div>
     <section hidden={tab !== 'tasks'} aria-label={t('任务', 'Tasks')}>
     <CollaborationTasks tasks={tasks} name={name} busy={busy}

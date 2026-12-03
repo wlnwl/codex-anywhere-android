@@ -1,4 +1,7 @@
 export const agentProviders = {
+  dot: { label: 'ChatGPT Dot · dots-bridge', baseUrl: '', aliases: ['dot', 'dots-bridge'] },
+  'botark-muse': { label: 'Meta Muse · BotArk', baseUrl: '', aliases: ['muse', 'meta-muse'] },
+  'botark-dot': { label: 'ChatGPT Dot · BotArk', baseUrl: '', aliases: ['dot', 'chatgpt-dot'] },
   anthropic: { label: 'Claude · Anthropic', baseUrl: 'https://api.anthropic.com/v1', aliases: ['claude', 'anthropic'] },
   amd: { label: 'AMD Radeon Cloud', baseUrl: 'https://developer.amd.com.cn/radeon/api/v1', aliases: ['amd', 'radeon'] },
   deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', aliases: ['deepseek'] },
@@ -9,6 +12,10 @@ export const agentProviders = {
 } as const;
 
 export type AgentProvider = keyof typeof agentProviders;
+
+export function isBotArkProvider(value: unknown): value is 'botark-muse' | 'botark-dot' {
+  return value === 'botark-muse' || value === 'botark-dot';
+}
 
 export function isAgentProvider(value: unknown): value is AgentProvider {
   return typeof value === 'string' && Object.hasOwn(agentProviders, value);

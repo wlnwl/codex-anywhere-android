@@ -1,8 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const TIMEOUT_MS = 7_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
-const MAX_TEXT_LENGTH = 8_000;
+export const DOT_MAX_TEXT_LENGTH = 8_000;
 const MAX_REPLY_LENGTH = 32_000;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CLIENT_REQUEST_ID = /^[A-Za-z0-9_-]{16,128}$/;
@@ -23,11 +24,12 @@ export class DotBridge {
     private readonly base: URL,
     private readonly apiKey: string,
     private readonly channel: string,
+    private readonly fetcher: typeof fetch = fetch,
   ) {}
 
-  async send(deviceId: string, text: unknown, clientRequestId: unknown) {
+  async send(deviceId: string, text: unknown, clientRequestId: unknown, signal?: AbortSignal) {
     const prompt = typeof text === 'string' ? text.trim() : '';
-    if (!prompt || prompt.length > MAX_TEXT_LENGTH) throw new Error('dot_invalid_text');
+    if (!prompt || prompt.length > DOT_MAX_TEXT_LENGTH) throw new Error('dot_invalid_text');
     if (typeof clientRequestId !== 'string' || !CLIENT_REQUEST_ID.test(clientRequestId)) {
       throw new Error('dot_invalid_client_request_id');
     }
@@ -35,18 +37,18 @@ export class DotBridge {
       text: prompt,
       channel: this.channel,
       idempotency_key: this.sign('send', deviceId, clientRequestId),
-    });
+    }, signal);
     const upstreamId = result.request_id;
     if (typeof upstreamId !== 'string' || !REQUEST_ID.test(upstreamId)) throw new Error('dot_invalid_response');
     return { requestId: `${upstreamId}.${this.sign('read', deviceId, upstreamId)}` };
   }
 
-  async read(deviceId: string, requestId: unknown): Promise<DotResult> {
+  async read(deviceId: string, requestId: unknown, signal?: AbortSignal): Promise<DotResult> {
     const upstreamId = this.unwrap(deviceId, requestId);
     const path = `api/messages/${upstreamId}`;
     const [status, page] = await Promise.all([
-      this.request(path),
-      this.request(`${path}/responses?limit=100`),
+      this.request(path, undefined, signal),
+      this.request(`${path}/responses?limit=100`, undefined, signal),
     ]);
     if (status.request_id !== upstreamId || !Array.isArray(page.messages) || page.messages.length > 100) {
       throw new Error('dot_invalid_response');
@@ -76,6 +78,22 @@ export class DotBridge {
     return { state: 'pending', messages };
   }
 
+  async waitForReply(caller: string, text: string, attempt: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const { requestId } = await this.send(caller, text, attempt, signal);
+    for (;;) {
+      signal.throwIfAborted();
+      const result = await this.read(caller, requestId, signal);
+      if (result.state === 'completed') {
+        const reply = result.messages.find(message => message.kind === 'reply')?.text.trim();
+        if (!reply) throw new Error('dot_empty_reply');
+        return reply;
+      }
+      if (result.state === 'cancelled') throw new Error('dot_request_cancelled');
+      await delay(2500, undefined, { signal });
+    }
+  }
+
   private sign(purpose: string, deviceId: string, value: string) {
     return createHmac('sha256', this.apiKey)
       .update(JSON.stringify(['codex-anywhere-dot-v1', this.base.href, this.channel, purpose, deviceId, value]))
@@ -93,10 +111,10 @@ export class DotBridge {
     return id;
   }
 
-  private async request(path: string, payload?: Record<string, string>) {
+  private async request(path: string, payload?: Record<string, string>, signal?: AbortSignal) {
     let response: Response;
     try {
-      response = await fetch(new URL(path, this.base), {
+      response = await this.fetcher(new URL(path, this.base), {
         method: payload ? 'POST' : 'GET',
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
@@ -105,7 +123,7 @@ export class DotBridge {
         },
         body: payload ? JSON.stringify(payload) : undefined,
         redirect: 'error',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
       throw new Error('dot_unreachable');

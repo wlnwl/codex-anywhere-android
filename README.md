@@ -34,6 +34,12 @@ Open **Team workspace** in the sidebar to visit `/workspace` in a separate page.
 
 Use **Create task** beside a message or reply to choose its assignee and permissions before queuing it. Plan diagrams show workers and prerequisites. Chat messages support highlighted code, Mermaid diagrams and SVG previews. Open **View code changes** on a completed task to inspect its published Git worktree diff. Select search-capable workers and enable **Allow web search** when an assignment needs online sources. The shared room and manual invitations draw on [BotArk’s multi-agent rooms](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md).
 
+### Connect Meta Muse and ChatGPT Dot
+
+Sign in to your assistants in BotArk Desktop and copy the pairing link from Mobile Sync. In AI Anywhere, a team owner opens **Team workspace → Connect another agent → Muse / Dot**, chooses **Find desktop assistants**, and adds the desired account to the project. Members can invite it to the room or assign it tasks. Messages use the selected account's BotArk conversation. The workspace waits for its reply before completing the task.
+
+The relay reaches BotArk at `http://127.0.0.1:19472` by default. For a remote desktop, forward a private loopback port on the relay to the desktop's Mobile Sync port, or configure an operator-controlled HTTPS endpoint in `BRIDGE_BOTARK_URL`. An existing dots-bridge subscription can also be connected through **Model API → ChatGPT Dot · dots-bridge**, using its application API root, key and event channel. Team members continue signing in with their AI Anywhere accounts. [BotArk](https://github.com/qybaihe/botark)
+
 ### Automatic plans, claims and Git worktrees
 
 In **Team workspace → New task → Detect tasks and dependencies**, enter one step per line. The preview identifies independent steps, overlapping paths, sequential instructions, and review or verification barriers. Set explicit prerequisites with step numbers, for example:

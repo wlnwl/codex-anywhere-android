@@ -115,6 +115,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const channels = accounts ? options.agentChannels ?? new AgentChannels(registryPath ? registryPath + '.agents.json' : null) : null;
   const apiWorkers = channels ? new ApiTaskRunner(board, channels, notifyCollaborators) : null;
   const testingChannels = new Set<string>();
+  const botArkPairings = new WeakMap<AliveWebSocket, BotArkPairing>();
   const deviceActivity = new DeviceActivity(deviceActivityPath(deviceRegistry.filePath), () => deviceRegistry.listApproved(), options.clock);
   let activityTimer: ReturnType<typeof setInterval> | undefined;
   const connectors = new Map<string, AliveWebSocket>();
@@ -388,7 +389,18 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               if (!channels || meta.account?.role !== 'owner') throw new Error('account_forbidden');
               const id = String(payload.id || '');
               if (testingChannels.has(id) || apiWorkers?.busy(id)) throw new Error('agent_channel_busy');
-              if (action === 'agent.save') {
+              if (action === 'agent.botark.pair') {
+                const pairing = await pairBotArk(payload.token, payload.fp);
+                botArkPairings.set(socket, pairing);
+                data = { bots: pairing.bots };
+              } else if (action === 'agent.botark.import') {
+                const pairing = botArkPairings.get(socket);
+                if (!pairing || pairing.expires < Date.now()) throw new Error('botark_pairing_expired');
+                const bot = pairing.bots.find(b => b.id === payload.botId && b.accountId === payload.accountId);
+                if (!bot) throw new Error('botark_unknown_bot');
+                data = { channel: channels.importBotArk(pairing, bot, channelId => testingChannels.has(channelId) || apiWorkers?.busy(channelId) === true) };
+                changed = true;
+              } else if (action === 'agent.save') {
                 data = { channel: channels.save(payload) };
                 changed = true;
               } else if (action === 'agent.remove') {
@@ -910,3 +922,4 @@ function positiveInteger(value: unknown, fallback: number) {
 export const internals = {
   AuthFailureLimiter, currentWebSocketSource, getClientAddress, originAllowed,
 };
+import { pairBotArk, type BotArkPairing } from './botark-pairing.js';

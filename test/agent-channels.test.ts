@@ -150,3 +150,50 @@ test('project search uses the real provider tool and preserves returned citation
     await assert.rejects(store.run(channel.id, { ...assignment, task: { ...assignment.task, webSearch: true } }), /collab_web_search_unavailable/);
   }
 });
+
+test('Dot waits for the bridge reply and uses the selected event channel for both tests and assignments', async () => {
+  const origin = 'https://bridge.example.test';
+  const submissions: string[] = [];
+  let subscribed = true;
+  let pending: AbortController | undefined;
+  const store = new AgentChannels(null, { allowedOrigins: [origin], fetch: async (url, init) => {
+    assert.equal((init?.headers as Record<string,string>).Authorization, 'Bearer ' + secret);
+    const endpoint = new URL(String(url));
+    if (endpoint.pathname === '/bridge/api/messages') {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.channel, 'design');
+      submissions.push(body.text);
+      return subscribed ? Response.json({ request_id: 'received' }, { status: 202 })
+        : Response.json({ code: 'no_subscription' }, { status: 409 });
+    }
+    if (endpoint.pathname.endsWith('/responses')) return Response.json({ messages: [] });
+    assert.equal(endpoint.pathname, '/bridge/api/messages/received');
+    if (pending) {
+      setTimeout(() => pending?.abort(), 0);
+      return Response.json({ request_id: 'received', reply_status: 'pending' });
+    }
+    return Response.json({ request_id: 'received', reply_status: 'replied', reply: 'Finished' });
+  } });
+  const input = { provider: 'dot', name: 'Dot', model: 'design', baseUrl: origin + '/bridge', apiKey: secret };
+  assert.throws(() => new AgentChannels(null).save(input), /agent_api_origin_not_allowed/);
+  assert.throws(() => store.save({ ...input, model: 'bad channel' }), /invalid_dot_channel/);
+  const local = 'http://127.0.0.1:8765';
+  assert.throws(() => new AgentChannels(null).save({ ...input, baseUrl: local }), /agent_api_origin_not_allowed/);
+  assert.equal(new AgentChannels(null, { allowedOrigins: [local] }).save({ ...input, baseUrl: local }).baseUrl, local);
+  assert.throws(() => store.save({ ...input, baseUrl: 'http://bridge.example.test' }), /invalid_agent_base_url/);
+  const row = store.save(input);
+  assert.deepEqual(await store.test(row.id), { ok: true });
+  assert.equal(await store.run(row.id, assignment), 'Finished');
+  assert.match(submissions.at(-1)!, /widget.ts/);
+  const room = { ...assignment, task: { ...assignment.task, roomMessageId: 'post', instructions: 'latest message' },
+    previousResults: ['x'.repeat(14000), 'recent reply'] };
+  assert.equal(await store.run(row.id, room), 'Finished');
+  assert.ok(submissions.at(-1)!.length <= 8000);
+  assert.match(submissions.at(-1)!, /recent reply.*latest message/s);
+  pending = new AbortController();
+  await assert.rejects(store.test(row.id, pending.signal), /dot_reply_timeout_or_cancelled/);
+  pending = undefined;
+  subscribed = false;
+  await assert.rejects(store.test(row.id), /dot_no_subscription/);
+  await assert.rejects(store.run(row.id, { ...assignment, task: { ...assignment.task, webSearch: true } }), /collab_web_search_unavailable/);
+});

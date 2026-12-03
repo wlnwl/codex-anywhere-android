@@ -314,9 +314,9 @@ export default function App({ initialPairingInput = null, workspacePage = false 
   const [accountEnvironmentId, setAccountEnvironmentId] = useState<string | null>(null);
   const [dotEnvironmentId, setDotEnvironmentId] = useState<string | null>(null);
   const [dotOpen, setDotOpen] = useState(false);
-  const [collaborationView, setCollaborationView] = useState<'board' | 'local' | 'api'>(() => {
+  const [collaborationView, setCollaborationView] = useState<'board' | 'local' | 'api' | 'botark'>(() => {
     const tab = workspacePage && new URLSearchParams(window.location.search).get('view');
-    return tab === 'local' || tab === 'api' ? tab : 'board';
+    return tab === 'local' || tab === 'api' || tab === 'botark' ? tab : 'board';
   });
   const [supportsCollaboration, setSupportsCollaboration] = useState(false);
   const [teamAuth, setTeamAuth] = useState<BridgeMessage['teamAuth']>();
