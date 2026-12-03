@@ -22,14 +22,16 @@ async function executable(bin: string) {
   throw new Error('claude_code_executable_not_found');
 }
 
-export async function runClaudeCode(bin: string, cwd: string, prompt: string, edits: boolean, signal: AbortSignal, webSearch = false) {
+export async function runClaudeCode(bin: string, cwd: string, prompt: string, edits: boolean, signal: AbortSignal, webSearch = false,
+  allowedPaths?: string[]) {
   const path = await executable(bin);
   signal.throwIfAborted();
   const args = ['-p', '--restricted', '--permission-mode', 'dontAsk', '--strict-mcp-config',
     '--disallowedTools', 'mcp__*', '--settings', '{"disableAllHooks":true}',
     '--no-session-persistence', '--output-format', 'json',
     '--tools', 'Read,Glob,Grep' + (edits ? ',Edit,Write' : '') + (webSearch ? ',WebSearch' : '')];
-  const allowed = [...(edits ? ['Edit(./**)'] : []), ...(webSearch ? ['WebSearch'] : [])];
+  const editRules = allowedPaths ? allowedPaths.flatMap(p => ['Edit(./' + p + ')', 'Edit(./' + p + '/**)']) : ['Edit(./**)'];
+  const allowed = [...(edits ? editRules : []), ...(webSearch ? ['WebSearch'] : [])];
   if (allowed.length) args.push('--allowedTools', ...allowed); // Claude checks Write against Edit rules as well.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => environmentKeys.has(name.toUpperCase())));
   const script = /\.(?:mjs|cjs|js)$/i.test(path);

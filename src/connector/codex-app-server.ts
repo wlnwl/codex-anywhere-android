@@ -53,6 +53,7 @@ import {
 } from './turn-diffs.js';
 import { loadSessionModelSettings, saveSessionModelSettings } from './session-model-settings.js';
 import type { ManagedSessions } from './managed-sessions.js';
+import { observedPublicationTest, publicationEnvironment } from './publication-execution.js';
 
 const RPC_TIMEOUT_MS = 20_000;
 const SUMMARY_LIMIT = 4_000;
@@ -78,6 +79,7 @@ type CodexAppServerOptions = {
   networkAccess?: boolean;
   webSearch?: boolean;
   readOnly?: boolean;
+  publication?: boolean;
   allowFullAccess?: boolean;
   modelSettingsPath?: string;
   managedSessions?: Pick<ManagedSessions, 'has' | 'add'>;
@@ -136,6 +138,7 @@ export class CodexAppServer extends EventEmitter {
   networkAccess: boolean;
   private readonly webSearch: boolean;
   private readonly readOnly: boolean;
+  private readonly publication: boolean;
   allowFullAccess: boolean;
   child: ChildProcessWithoutNullStreams | null;
   readyPromise: Promise<void> | null;
@@ -171,6 +174,7 @@ export class CodexAppServer extends EventEmitter {
     this.networkAccess = options.networkAccess === true;
     this.webSearch = options.webSearch === true;
     this.readOnly = options.readOnly === true;
+    this.publication = options.publication === true;
     this.allowFullAccess = options.allowFullAccess === true;
     this.child = null;
     this.readyPromise = null;
@@ -211,9 +215,11 @@ export class CodexAppServer extends EventEmitter {
   }
 
   private async spawnAndInitialize(bin: string): Promise<void> {
-    const child = spawn(bin, [...(this.webSearch ? ['--search'] : []), 'app-server', '--listen', 'stdio://'], {
+    const restricted = this.publication ? ['apps', 'plugins', 'hooks', 'multi_agent', 'multi_agent_v2', 'skill_mcp_dependency_install']
+      .flatMap(feature => ['--disable', feature]) : [];
+    const child = spawn(bin, [...restricted, ...(this.webSearch ? ['--search'] : []), 'app-server', '--listen', 'stdio://'], {
       cwd: this.runtimeCwd,
-      env: { ...process.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'Codex Desktop' },
+      env: { ...(this.publication ? publicationEnvironment() : process.env), CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'Codex Desktop' },
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -1010,6 +1016,16 @@ export class CodexAppServer extends EventEmitter {
       } : appliedPermissionMode ? permissionSettings(appliedPermissionMode, turnCwd, this.networkAccess) : null;
       const threadParams = isNewThread && permissions
         ? { cwd: turnCwd, ...permissions.thread } : { cwd: turnCwd };
+      if (this.publication && permissions) {
+        const { config } = await this.rpcRaw('config/read', { cwd: turnCwd });
+        if (!config || typeof config !== 'object') throw new Error('collab_publication_runtime_policy_unavailable');
+        const servers = Object.fromEntries(Object.keys(config.mcp_servers ?? {}).map(id => [id, { enabled: false }]));
+        Object.assign(threadParams, { ephemeral: true, approvalPolicy: 'never', approvalsReviewer: 'user',
+          config: { ...permissions.thread.config, mcp_servers: servers, web_search: 'disabled' } });
+        Object.assign(permissions.turn, { approvalPolicy: 'never', approvalsReviewer: 'user' });
+        if (permissions.turn.sandboxPolicy.type === 'workspaceWrite') Object.assign(permissions.turn.sandboxPolicy,
+          { networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true });
+      }
       if (resolvedThreadId) {
         if (checkLegacyDesktop) {
           await checkLegacyDesktop();
@@ -1433,7 +1449,9 @@ export class CodexAppServer extends EventEmitter {
     if (method === 'item/completed') {
       const item = params.item || {};
       if (['commandExecution', 'toolCall', 'webSearch'].includes(item.type)) {
-        emit('tool.completed', summarizeItem(item));
+        const testEvidence = this.publication && item.type === 'commandExecution' && ['completed', 'failed'].includes(item.status)
+          ? observedPublicationTest(item.command, item.exitCode) : undefined;
+        emit('tool.completed', { ...summarizeItem(item), ...(testEvidence && { testEvidence }) });
         return;
       }
       const questions = asyncQuestionsFromItem(item);

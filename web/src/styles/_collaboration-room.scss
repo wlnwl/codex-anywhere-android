@@ -134,3 +134,42 @@
 
 
 .room-post .code-file-preview > pre { margin: 0; border: 0; border-radius: 0; }
+
+.publication-form, .publication-card {
+  min-width: 0; border: 1px solid var(--workspace-border); border-radius: 12px; background: var(--workspace-surface);
+}
+.publication-form { margin: 2px 14px 14px; padding: 14px; }
+.publication-form textarea { box-sizing: border-box; }
+.publication-card { padding: 14px 16px; overflow-wrap: anywhere; }
+.publication-card h4, .publication-card h5, .publication-card h6 { line-height: 1.45; }
+.publication-card h4 { margin: 8px 0 0; font-size: 16px; white-space: pre-wrap; }
+.publication-card h5 { margin: 15px 0 6px; font-size: 14px; }
+.publication-card h6 { margin: 0 0 6px; font-size: 13px; }
+.publication-heading, .publication-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.publication-heading { justify-content: space-between; color: var(--workspace-muted); font-size: 12px; }
+.publication-stage { color: var(--room-key); }
+.publication-stage.completed { color: var(--appearance-positive, #75d6a1); }
+.publication-stage.blocked, .publication-blocker { color: var(--appearance-error, #ffadb5); }
+.publication-blocker, .publication-claim, .publication-delivery { font-size: 13px; line-height: 1.5; }
+.publication-blocker { border-inline-start: 2px solid currentColor; padding-inline-start: 8px; }
+.publication-actions { justify-content: flex-end; margin-top: 8px; }
+.publication-card dl { display: grid; grid-template-columns: minmax(4em, max-content) minmax(0, 1fr); gap: 3px 12px; margin: 8px 0; font-size: 13px; line-height: 1.6; }
+.publication-card dt { color: var(--workspace-muted); }
+.publication-card dd { margin: 0; white-space: pre-wrap; }
+.publication-steps { padding-inline-start: 22px; margin: 0; }
+.publication-steps > li { padding: 8px 0; border-top: 1px solid var(--workspace-border); }
+.publication-paths { margin: 0; padding: 0; list-style: none; }
+.publication-review { border-top: 1px solid var(--workspace-border); }
+.publication-tests ul { padding-inline-start: 18px; margin-block: 0; }
+.publication-delivery details { margin: 7px 0; }
+.publication-delivery summary { cursor: pointer; }
+.publication-delivery pre { max-width: 100%; overflow: auto; }
+.publication-delivery .progress-markdown { color: inherit; font-size: 13px; }
+@media (max-width: 540px) {
+  .room-heading { flex-wrap: wrap; gap: 8px; }
+  .room-heading .room-header-actions { flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+  .publication-form { margin-inline: 7px; padding: 10px; gap: 8px; }
+  .publication-card { padding: 10px; }
+  .publication-card dl { gap: 3px 8px; }
+  .publication-actions > button { flex: 1 1 auto; }
+}

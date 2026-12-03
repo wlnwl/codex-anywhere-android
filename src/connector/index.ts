@@ -288,16 +288,17 @@ function connect() {
           runtimeName: collaborationAgent,
           antigravityBin,
           collaborationPermissionMode: collaborationAgent === 'claude-code' ? undefined : collaborationPermissionMode,
+          publicationWrite: collaborationPermissionMode !== 'ask',
           claudeBin: collaborationAgent === 'claude-code' ? claudeBin : undefined,
           isBusy: () => codex.activeTurns.size > 0,
           send: frame => safeSend(current, frame),
-          createRuntime: (cwd, permissionMode, webSearch, readOnly) => agent === 'antigravity'
+          createRuntime: (cwd, permissionMode, webSearch, readOnly, publication) => agent === 'antigravity'
             ? new AntigravityAcpServer({
               bin: antigravityBin, appDataDir: antigravityAppDataDir, runtimeCwd: cwd,
               allowedRoots: [cwd], sandbox: permissionMode !== 'full', allowFullAccess: permissionMode === 'full',
               skipPermissions: permissionMode === 'full', webSearch,
             })
-            : new CodexAppServer({ bin: codexBin, runtimeCwd: cwd, allowedRoots: [cwd], webSearch, readOnly, allowFullAccess: permissionMode === 'full' }),
+            : new CodexAppServer({ bin: codexBin, runtimeCwd: cwd, allowedRoots: [cwd], webSearch, readOnly, publication, allowFullAccess: permissionMode === 'full' }),
         });
         collaboration = worker;
         // Finish releasing a disconnected worker before polling with its replacement.

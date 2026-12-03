@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import test, { type TestContext } from 'node:test';
 import { applyPrerequisitePatches, prepareTaskWorktree, worktreeHandoff } from '../src/connector/git-worktree.js';
 import { CollaborationWorker } from '../src/connector/collaboration-worker.js';
+import { PublicationBaselines } from '../src/connector/publication-execution.js';
 import type { CollabAssignment } from '../src/shared/collaboration.js';
 import type { BridgeFrame } from '../src/shared/protocol.js';
 
@@ -35,6 +36,38 @@ function assignment(id: string, mode: 'auto' | 'required' | 'off' = 'auto'): Col
     claimId: 'claim-' + id, task: { id, workflowId: 'workflow', title: id, instructions: '', targetDeviceId: null,
       fileIds: [], status: 'running', worktreeMode: mode, deviceId: 'dev', result: '', createdAt: 0, updatedAt: 0 } };
 }
+
+test('publication preflight reports approved registered Git roots and captures the actual HEAD without creating refs', async t => {
+  const { root, temp, store } = await fixture(t);
+  const empty = join(root, 'empty');
+  await mkdir(empty);
+  const requested = [root, root, empty, temp].map((workspace, i) => ({ projectId: String(i), workspace }));
+  const rows = await new PublicationBaselines().report(requested, [root], [root], signal);
+  const head = command(root, 'rev-parse', 'HEAD');
+  assert.deepEqual(rows.map(r => 'head' in r ? r.head : r.blocker), [head, head, 'git_baseline_missing', 'workspace_unavailable']);
+  assert.equal(command(root, 'for-each-ref', 'refs/aianywhere'), '');
+  const job = assignment('p', 'required');
+  Object.assign(job.task, { publicationId: 'p', gitBaseline: 'a'.repeat(40) });
+  await assert.rejects(prepareTaskWorktree(root, job, signal, store), /collab_publication_baseline_mismatch/);
+  assert.equal(command(root, 'for-each-ref', 'refs/aianywhere'), '');
+});
+
+test('publication scope checks new, deleted, committed and renamed paths using the same Git snapshot as the handoff', async t => {
+  const { root, store } = await fixture(t);
+  const tree = await prepareTaskWorktree(root, assignment('scope'), signal, store);
+  assert.ok(tree);
+  await mkdir(join(tree.path, 'src'));
+  await writeFile(join(tree.path, 'src', 'a.ts'), 'const value = 1;\n');
+  assert.match((await worktreeHandoff(tree, '', signal, ['src'])).result, /const value = 1/);
+  await writeFile(join(tree.path, 'src-other'), 'out of scope');
+  await assert.rejects(worktreeHandoff(tree, '', signal, ['src']), /collab_publication_path_out_of_scope/);
+  await rm(join(tree.path, 'src-other'));
+  command(tree.path, 'mv', 'tracked.txt', 'src/renamed.txt');
+  command(tree.path, 'commit', '-qm', 'rename into allowed directory');
+  await assert.rejects(worktreeHandoff(tree, '', signal, ['src']), /collab_publication_path_out_of_scope/);
+  assert.ok((await worktreeHandoff(tree, '', signal, ['src', 'tracked.txt'])).worktreePatchHash);
+  assert.equal(command(root, 'status', '--porcelain'), '');
+});
 
 test('concurrent tasks pin one workflow base and retries preserve all previous worktrees', async t => {
   const { root, store } = await fixture(t);

@@ -174,6 +174,121 @@ function rpc(socket: WebSocket, action: string, payload = {}) {
   });
 }
 
+test('published goals wait for their author to confirm before API work and independent acceptance', { timeout: 20_000 }, async t => {
+  let assigneeId = '', reviewerId = '';
+  const calls: string[] = [];
+  const channels = new AgentChannels(null, { fetch: async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    const instructions = body.messages[0].content as string;
+    let response: string;
+    if (instructions.startsWith('Propose a plan')) {
+      calls.push('plan');
+      response = JSON.stringify({ steps: [{ key: 'inspect', title: 'Inspect the report', assigneeId,
+        permission: 'read', paths: [], dependsOn: [], deliverable: 'An evidence summary' }], reviewerId });
+    } else if (instructions.startsWith('Independently review')) {
+      calls.push('review');
+      assert.match(body.messages.at(-1).content, /Observed the requested evidence/);
+      response = JSON.stringify({ decision: 'pass', evidence: 'The summary covers the requested criteria.' });
+    } else {
+      calls.push('work');
+      response = 'Observed the requested evidence.';
+    }
+    return Response.json({ choices: [{ message: { content: response }, finish_reason: 'stop' }] });
+  } });
+  const relay = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, agentChannels: channels });
+  t.after(() => relay.close());
+  const address = await relay.listen(0, '127.0.0.1');
+  const url = 'ws://127.0.0.1:' + address.port + '/ws';
+  const browser = (identity = createDeviceIdentity(), preapprove = true) =>
+    authenticateSocket({ url, role: 'client', registry: relay.deviceRegistry, identity, preapprove });
+  const setup = await browser();
+  assert.equal((await rpc(setup.socket, 'team.bootstrap', { username: 'owner', password: 'fixture owner password' })).ok, true);
+  const owner = (await browser(setup.identity)).socket;
+  await rpc(owner, 'team.createMember', { username: 'publisher', password: 'fixture publisher password' });
+  const login = await browser(undefined, false);
+  await rpc(login.socket, 'team.login', { username: 'publisher', password: 'fixture publisher password' });
+  const publisher = (await browser(login.identity, false)).socket;
+  const projectId = (await rpc(owner, 'collab.createProject', { name: 'Release team' })).data.project.id;
+  const bind = async (name: string) => {
+    const channel = (await rpc(owner, 'agent.save', { provider: 'deepseek', name, model: name, apiKey: 'fixture-only' })).data.channel;
+    assert.equal((await rpc(owner, 'collab.configureMember', { projectId, deviceId: channel.id, enabled: true })).ok, true);
+    return channel.id as string;
+  };
+  assigneeId = await bind('Auditor');
+  reviewerId = await bind('Verifier');
+  const messageId = crypto.randomUUID();
+  const request = { projectId, messageId, goal: 'Inspect the report', constraints: 'Read only', acceptance: 'Cover the stated evidence' };
+  const sent = await rpc(publisher, 'collab.publishTask', request);
+  assert.equal(sent.ok, true, sent.error);
+  async function until(status: string) {
+    let progress = '';
+    for (let i = 0; i < 100; i++) {
+      const snapshot = (await rpc(publisher, 'collab.list')).data;
+      const project = snapshot.projects.find((row: { id: string }) => row.id === projectId);
+      const publication = project.publications.find((row: { id: string }) => row.id === messageId);
+      if (publication.status === status) return { project, publication, viewerId: snapshot.viewerId };
+      progress = JSON.stringify({ status: publication.status, blocker: publication.blocker,
+        tasks: project.tasks.map((row: { publicationRole?: string; status: string }) => [row.publicationRole, row.status]), calls });
+      assert.notEqual(publication.status, 'blocked', publication.blocker);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error('Publication did not reach ' + status + ' ' + progress);
+  }
+  const draft = await until('proposed');
+  assert.equal(draft.publication.authorId, draft.viewerId);
+  assert.deepEqual(calls, ['plan']);
+  assert.equal((await rpc(publisher, 'collab.publishTask', request)).ok, true);
+  const approval = { projectId, publicationId: messageId, revision: draft.publication.revision };
+  assert.equal((await rpc(owner, 'collab.confirmPublication', { ...approval, authorId: draft.viewerId })).ok, false);
+  assert.equal((await rpc(publisher, 'collab.confirmPublication', approval)).ok, true);
+  const done = await until('completed');
+  assert.deepEqual(calls, ['plan', 'work', 'review']);
+  assert.equal(done.project.roomMessages.filter((row: { id: string }) => row.id === messageId).length, 1);
+  assert.ok(done.project.tasks.every((row: { publicationId?: string; status: string }) => row.publicationId === messageId && row.status === 'completed'));
+});
+
+test('native publication dispatch uses the signed connector’s current project workspace and pinned Git revision', async t => {
+  const relay = createBridgeServer({ connectorToken: TOKEN });
+  t.after(() => relay.close());
+  const address = await relay.listen(0, '127.0.0.1'), url = 'ws://127.0.0.1:' + address.port + '/ws';
+  const registry = relay.deviceRegistry;
+  const { socket: member } = await authenticateSocket({ url, role: 'client', registry });
+  const { socket: codex } = await authenticateSocket({ url, role: 'connector', registry, deviceId: 'writer', token: TOKEN });
+  const { socket: agy } = await authenticateSocket({ url, role: 'connector', registry, deviceId: 'reviewer', token: TOKEN });
+  const projectId = (await rpc(member, 'collab.createProject', { name: 'Android' })).data.project.id;
+  for (const [deviceId, workspace] of [['writer', '/repo/writer'], ['reviewer', '/repo/reviewer']]) {
+    assert.equal((await rpc(member, 'collab.configureMember', { projectId, deviceId, workspace, enabled: true })).ok, true);
+  }
+  const caps = { runtimeName: 'codex', worktrees: true, publicationRead: true, publicationWrite: true };
+  const base = 'a'.repeat(40);
+  const report = (head: string) => ({ ...caps, publicationBaselines: [{ projectId, workspace: '/repo/writer', head }] });
+  const firstPoll = await rpc(codex, 'collab.claim', caps);
+  assert.deepEqual(firstPoll.data.publicationWorkspaces, [{ projectId, workspace: '/repo/writer' }]);
+  assert.equal((await rpc(agy, 'collab.claim', { ...caps, runtimeName: 'antigravity' })).data.assignment, null);
+  await rpc(codex, 'collab.claim', report(base));
+  const pub = { projectId, messageId: crypto.randomUUID(), goal: 'Fix reconnection', constraints: 'Keep the relay protocol', acceptance: 'Cover the reconnect case' };
+  assert.equal((await rpc(member, 'collab.publishTask', pub)).ok, true);
+  const planner = (await rpc(codex, 'collab.claim', report(base))).data.assignment;
+  assert.equal(planner.task.publicationRole, 'planner');
+  assert.equal(planner.task.workspaceEdits, false);
+  const plan = { steps: [{ key: 'fix', title: 'Fix reconnect', assigneeId: 'writer', permission: 'write', paths: ['android/Reconnect.kt'],
+    dependsOn: [], deliverable: 'Patch and regression evidence' }], reviewerId: 'reviewer' };
+  assert.equal((await rpc(codex, 'collab.finish', { projectId, taskId: planner.task.id, claimId: planner.claimId,
+    status: 'completed', result: JSON.stringify(plan) })).ok, true);
+  const approval = { projectId, publicationId: pub.messageId, revision: 1 };
+  await rpc(codex, 'collab.claim', { ...caps, publicationBaselines: [{ projectId, workspace: '/repo/reviewer', head: base }] });
+  assert.equal((await rpc(member, 'collab.confirmPublication', approval)).ok, false);
+  await rpc(codex, 'collab.claim', report('b'.repeat(40)));
+  assert.equal((await rpc(member, 'collab.confirmPublication', approval)).error, 'collab_publication_baseline_mismatch');
+  await rpc(codex, 'collab.claim', report(base));
+  assert.equal((await rpc(member, 'collab.confirmPublication', approval)).ok, true);
+  assert.equal((await rpc(agy, 'collab.claim', { ...caps, runtimeName: 'antigravity' })).data.assignment, null);
+  assert.equal((await rpc(codex, 'collab.claim', { runtimeName: 'codex', worktrees: true })).data.assignment, null);
+  const work = (await rpc(codex, 'collab.claim', report(base))).data.assignment;
+  assert.equal(work.task.gitBaseline, base);
+  assert.deepEqual(work.task.allowedPaths, ['android/Reconnect.kt']);
+});
+
 test('cloud BotArk discovers accounts, isolates desktop history and sends through an owner-imported channel', { timeout: 15_000 }, async t => {
   const folder = await mkdtemp(join(tmpdir(), 'cloud-botark-'));
   t.after(() => rm(folder, { recursive: true, force: true }));

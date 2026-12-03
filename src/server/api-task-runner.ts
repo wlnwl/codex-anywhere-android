@@ -17,7 +17,11 @@ export class ApiTaskRunner {
       if (this.active.size >= 4) break;
       if (!channel.enabled || this.active.has(channel.id)) continue;
       let assignment;
-      try { ({ assignment } = this.board.claim(channel.id, channel.id, true, { webSearch: channel.webSearch === true })); }
+      try {
+        const claim = this.board.claim(channel.id, channel.id, true, { webSearch: channel.webSearch === true, publicationRead: true });
+        assignment = claim.assignment;
+        if (claim.changed && !assignment) this.changed();
+      }
       catch {
         console.error('Could not claim an API agent task. Check the relay state directory.');
         return;

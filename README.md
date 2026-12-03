@@ -30,6 +30,8 @@ New installations created with `scripts/relay.sh setup` enable team accounts. Fo
 
 ### Shared project rooms
 
+Use **Publish task** in the shared room to submit a goal, constraints and acceptance criteria. A project agent proposes the steps, assignees, permitted paths, dependencies, deliverables and an independent reviewer. The publisher confirms that revision once before execution starts. The original post shows claims, blockers, delivered patches, observed test exit codes and the review. Steps that edit overlapping paths run in sequence. Codex works in an isolated Git worktree. At handoff the connector checks the actual changed paths and rejects the entire patch if any change falls outside the approved files or directories.
+
 Open **Team workspace** in the sidebar to visit `/workspace` in a separate page. Select a project to share its link with signed-in teammates. Post to the room or invite up to four enabled agents to reply to a message. Each project retains up to 120 recent member posts and their replies within its room storage limit.
 
 Type `@` in the composer to pick a project member. For example, `@codex Draft a release plan` invites Codex. Codex can ask a teammate to continue by writing `@agy Review the plan above` on a new line in its reply. The reviewer can return its findings by writing `@codex Summarize my review` on a new line. The review and Codex’s follow-up both appear under the original message. Choose a specific device from the suggestions when names overlap.

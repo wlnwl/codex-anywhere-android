@@ -23,11 +23,24 @@ export type CollabRoomMessage = {
   text: string;
   targetDeviceIds: string[];
   explicitTargetDeviceIds?: string[];
+  publicationId?: string;
   webSearch?: boolean;
   createdAt: number;
 };
 
 export type CollabStatus = 'queued' | 'running' | 'completed' | 'failed';
+export type PublicationStep = {
+  key: string; title: string; assigneeId: string; permission: 'read' | 'write'; paths: string[]; dependsOn: string[]; deliverable: string;
+};
+export type PublicationPlan = { steps: PublicationStep[]; reviewerId: string; baseline?: string };
+export type PublicationAgent = { runtime?: string; online?: boolean; publicationRead?: boolean; publicationWrite?: boolean;
+  publicationBaseline?: string; publicationBlocker?: string };
+export type CollabPublication = {
+  id: string; authorId: string; authorName: string; goal: string; constraints: string; acceptance: string; revision: number;
+  status: 'planning' | 'blocked' | 'proposed' | 'executing' | 'completed'; createdAt: number; confirmedAt?: number;
+  plannerTaskId?: string; plan?: PublicationPlan; blocker?: string; canReplan?: boolean;
+  round?: number;
+};
 export type CollabReviewEvidence = { deviceId: string | null; reason: string; worktree?: CollabTask['worktree'] };
 
 export type CollabTask = {
@@ -48,6 +61,13 @@ export type CollabTask = {
   roomReturnForTaskId?: string;
   roomCallerName?: string;
   roomCallDepth?: number;
+  publicationId?: string;
+  publicationRole?: 'planner' | 'work' | 'review';
+  publicationStepKey?: string;
+  publicationRound?: number;
+  allowedPaths?: string[];
+  gitBaseline?: string;
+  publicationTests?: { command: string; exitCode: number }[];
   reviewOfTaskId?: string;
   reviewEvidence?: CollabReviewEvidence;
   reviewDecision?: 'retry' | 'blocked';
@@ -74,6 +94,7 @@ export type CollabProject = {
   context: string;
   members: CollabMember[];
   roomMessages?: CollabRoomMessage[];
+  publications?: CollabPublication[];
   reviewDeviceId?: string;
   tasks: CollabTask[];
   createdAt: number;

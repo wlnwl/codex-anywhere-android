@@ -36,6 +36,34 @@ function fixture(desktop = false, managedSessions?: Pick<ManagedSessions, 'has' 
   return { codex, calls, events, writes, start, notification, approve };
 }
 
+test('publication Codex sessions turn off registered MCPs and approvals and report only completed test executions in their own turn', async () => {
+  for (const readOnly of [true, false]) {
+    const codex = new CodexAppServer({runtimeCwd:process.cwd(), publication:true, readOnly});
+    codex.ensureStarted = async () => {};
+    const calls = new Map<string, Record<string, any>>();
+    const receipts: unknown[] = [];
+    codex.on('turn-event', e => { if (e.payload?.testEvidence) receipts.push(e.payload.testEvidence); });
+    codex.rpcRaw = async (method, params) => {
+      calls.set(method, params);
+      if (method === 'config/read') return {config:{mcp_servers:{unrelated:{enabled:true}}}};
+      return method === 'thread/start' ? {thread:{id:'scope-thread'}} : {turn:{id:'scope-turn'}};
+    };
+    await codex.startTurn({cwd:process.cwd(), permissionMode:'ask', text:'test fixture'});
+    const thread = calls.get('thread/start')!, turn = calls.get('turn/start')!;
+    assert.equal(thread.sandbox,readOnly?'read-only':'workspace-write'); assert.equal(thread.approvalPolicy,'never');
+    assert.equal(thread.ephemeral,true); assert.deepEqual(thread.config.mcp_servers,{unrelated:{enabled:false}});
+    assert.equal(turn.approvalPolicy,'never'); assert.equal(turn.sandboxPolicy.networkAccess,false);
+    if (!readOnly) assert.deepEqual(turn.sandboxPolicy.writableRoots,[process.cwd()]);
+    const event = {threadId:'scope-thread',turnId:'scope-turn',item:{type:'commandExecution',id:'exec-1',status:'failed',command:'gradlew.bat test',exitCode:1}};
+    codex.handleNotification('item/started',event);
+    codex.handleNotification('item/completed',{...event,turnId:'earlier'});
+    codex.handleNotification('item/completed',{...event,item:{...event.item,type:'toolCall'}});
+    codex.handleNotification('item/completed',event);
+    assert.deepEqual(receipts,[{command:'gradlew test',exitCode:1}]);
+    await codex.close();
+  }
+});
+
 test('different existing and new sessions start concurrently; a duplicate session remains reserved', async () => {
   const { codex, start } = fixture();
   const first = start('a');

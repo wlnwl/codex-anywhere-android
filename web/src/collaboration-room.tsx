@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { resolveRoomMentions, roomMentionDraft, type AgentMentionTarget } from '../../src/shared/agent-mentions';
 import { COLLAB_ROOM_MAX_TARGETS, COLLAB_ROOM_MAX_TEXT, type CollabProject } from '../../src/shared/collaboration';
 import { MessageMarkdown } from './message-markdown';
+import { PublicationCard, PublicationForm } from './room-publication';
 import { dateLocale, t } from './i18n';
 
 export type RoomAgent = AgentMentionTarget & { runtime: string; availability: string; online: boolean };
@@ -10,6 +11,9 @@ type RoomProps = {
   project: CollabProject;
   agents: RoomAgent[];
   busy: boolean;
+  viewerId?: string;
+  memberName?(id: string): string;
+  loadPatch?(taskId: string): Promise<string>;
   commit(action: string, payload: Record<string, unknown>): Promise<CollabProject | undefined>;
   assign(text: string, deviceId?: string): void;
   configure(): void;
@@ -23,11 +27,13 @@ function matchesQuery(agent: RoomAgent, query: string) {
   return [agent.name, agent.id, ...agent.aliases].some(label => label.normalize('NFKC').toLowerCase().includes(normalized));
 }
 
-export function CollaborationRoom({ project, agents, busy, commit, assign, configure, connectPersonal }: RoomProps) {
+export function CollaborationRoom({ project, agents, busy, viewerId, memberName, loadPatch, commit, assign, configure, connectPersonal }: RoomProps) {
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [webSearch, setWebSearch] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const publishButton = useRef<HTMLButtonElement>(null);
   const [sending, setSending] = useState(false);
   const [draft, setDraft] = useState<ReturnType<typeof roomMentionDraft>>(null);
   const [activeChoice, setActiveChoice] = useState(0);
@@ -62,7 +68,7 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
   useEffect(() => {
     const pane = timeline.current;
     if (pane && pinned.current) pane.scrollTop = pane.scrollHeight;
-  }, [project.roomMessages, project.tasks]);
+  }, [project.roomMessages, project.tasks, project.publications]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -144,15 +150,22 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
     <div className="room-conversation">
       <header className="room-heading"><div><span className="room-hash" aria-hidden="true">#</span>
         <h3>{t('共同聊天室', 'Shared chat')}</h3></div>
-        <button type="button" className="room-show-people" aria-expanded={showPeople} onClick={() => setShowPeople(!showPeople)}>
-          {t('参与 Agent', 'Agents')} · {agents.length}</button>
+        <div className="room-header-actions"><button type="button" ref={publishButton} disabled={publishing || busy || sending}
+          aria-expanded={publishing} onClick={() => setPublishing(true)}>{t('发布任务', 'Publish task')}</button>
+          <button type="button" className="room-show-people" aria-expanded={showPeople} onClick={() => setShowPeople(!showPeople)}>
+            {t('参与 Agent', 'Agents')} · {agents.length}</button></div>
       </header>
       <div ref={timeline} className="room-history" role="log" aria-label={t('讨论记录', 'Conversation history')} aria-live="polite"
         onScroll={event => { const el = event.currentTarget; pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 54; }}>
         {!messages.length && <div className="room-empty"><span aria-hidden="true">#</span>
           <h4>{t('开始项目讨论', 'Start the discussion')}</h4>
           <p>{t('发条消息给项目成员，或选择 Agent 邀请它们一起回答。', 'Message the team or invite an agent to reply.')}</p></div>}
-        {messages.map(message => <article className="room-thread" key={message.id}>
+        {messages.map(message => {
+          const publication = message.publicationId && project.publications?.find(item => item.id === message.publicationId);
+          if (publication) return <article key={message.id} className="room-thread"><PublicationCard projectId={project.id} publication={publication}
+            tasks={project.tasks.filter(task => task.publicationId === publication.id)} viewerId={viewerId}
+            name={memberName ?? (id => agents.find(agent => agent.id === id)?.name || id)} busy={busy} commit={commit} loadPatch={loadPatch} /></article>;
+          return <article className="room-thread" key={message.id}>
           <div className="room-post">
             <span className="room-avatar human" aria-hidden="true">{[...message.authorName][0]}</span>
             <div className="room-post-body"><div className="room-byline"><strong>{message.authorName}</strong>
@@ -183,9 +196,17 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
               </div>
             </div>;
           })}
-        </article>)}
+        </article>;
+        })}
       </div>
-      <form className="room-composer" onSubmit={send}>
+      {publishing ? <PublicationForm projectId={project.id} busy={busy} commit={commit} close={published => {
+        setPublishing(false);
+        if (published) pinned.current = true;
+        requestAnimationFrame(() => {
+          if (published && timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
+          publishButton.current?.focus({ preventScroll: true });
+        });
+      }} /> : <form className="room-composer" onSubmit={send}>
         {!!invited.length && <div className="room-targets" aria-label={t('本条消息邀请的成员', 'Members invited to this message')}>{invited.map(id => {
           const name = agents.find(agent => agent.id === id)?.name || id;
           return selected.includes(id) ? <button type="button" key={id} disabled={sending} onClick={() => toggleAgent(id)}
@@ -237,7 +258,7 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
             <input type="checkbox" checked={searchAvailable && webSearch} disabled={!searchAvailable || sending} onChange={e => setWebSearch(e.target.checked)} />{t('联网搜索', 'Web search')}</label>
           <button className="collab-primary room-send" disabled={!canSend}>{sending ? t('发送中…', 'Sending…') : t('发送', 'Send')} <span aria-hidden="true">↑</span></button>
         </div>
-      </form>
+      </form>}
     </div>
     <aside className={'room-people' + (showPeople ? ' open' : '')} aria-label={t('参与 Agent', 'Room agents')}>
       <div className="room-people-title"><h3>{t('邀请 Agent', 'Invite agents')}</h3><span>{agents.length}</span></div>

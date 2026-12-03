@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { CollaborationWorker, type CollaborationRuntime } from '../src/connector/collaboration-worker.js';
+import { agyPublicationFailure, observedPublicationTest, publicationAccess, publicationAgyArgs, publicationEnvironment } from '../src/connector/publication-execution.js';
 import type { CollabAssignment } from '../src/shared/collaboration.js';
 import type { BridgeFrame } from '../src/shared/protocol.js';
 
@@ -41,6 +42,89 @@ class Runtime extends EventEmitter implements CollaborationRuntime {
   async stopTurn(threadId: string) { this.stopped = threadId; return { stopped: true }; }
   async close() { this.closed = true; }
 }
+
+test('a publication reviewer gets real prerequisite patches and verification, refuses elevation and omits unobserved tests', async () => {
+  const job = assignment('p-review', process.cwd());
+  Object.assign(job.task, { publicationRole: 'review', publicationId: 'pub', workspaceEdits: false, worktreeMode: 'off' });
+  job.patches = [{taskId: 'build', base: 'a'.repeat(40), content: 'diff --git a/actual b/actual\n+review this line'}];
+  job.previousResults = ['Verified runtime evidence: npm test exited 1'];
+  let receipt: BridgeFrame | undefined;
+  let prompt = '';
+  const approvals: unknown[] = [];
+  const worker: CollaborationWorker = new CollaborationWorker({
+    allowedRoots: [process.cwd()], collaborationRoots: [process.cwd()], isBusy: () => false,
+    runtimeName: 'codex', collaborationPermissionMode: 'full',
+    createRuntime(cwd, mode, _web, readOnly, publication) {
+      assert.equal(cwd, process.cwd()); assert.equal(mode, 'ask'); assert.ok(readOnly && publication);
+      const runtime = new Runtime(emit => emit('approval.requested', { approvalId: 'elevate', summary: 'request elevated permissions' }));
+      runtime.respondApproval = async (id, granted) => {
+        approvals.push(granted);
+        const requestId = runtime.inputs[0].requestId;
+        prompt = runtime.inputs[0].text;
+        runtime.emit('turn-event', {requestId, event: 'turn.final', payload: {text: 'I ran tests in prose.'}});
+        runtime.emit('turn-event', {requestId, event: 'turn.ended', payload: {reason: 'completed'}});
+        return {approvalId: String(id), approved: granted};
+      };
+      return runtime;
+    },
+    send(frame) {
+      if (frame.action === 'collab.claim') assert.ok(frame.payload.publicationRead && frame.payload.publicationWrite);
+      else { assert.equal(frame.action, 'collab.finish'); receipt = frame.payload; }
+      queueMicrotask(() => {
+        worker.accept({type:'relay.response',requestId:frame.requestId,ok:true,data:frame.action === 'collab.claim' ? {assignment:job} : {}});
+        if (receipt) worker.close();
+      });
+      return true;
+    },
+  });
+  await worker.run();
+  assert.match(prompt,/review this line/); assert.match(prompt,/npm test exited 1/);
+  assert.deepEqual(approvals,[false]); assert.deepEqual(receipt?.publicationTests,[]);
+  assert.equal(receipt?.status,'completed'); assert.doesNotMatch(receipt?.result,/changed/);
+});
+
+test('publication rejects forged writable roles, missing scope, malformed paths, escalation and writes above the node limit', () => {
+  const task = assignment('x', process.cwd()).task;
+  Object.assign(task, {publicationId:'pub', publicationRole:'work', workspaceEdits:true, worktreeMode:'required', gitBaseline:'a'.repeat(40), allowedPaths:['src']});
+  assert.equal(publicationAccess(task,true),'write');
+  assert.throws(() => publicationAccess(task,false));
+  for (const changed of [{publicationRole:'planner' as const},{publicationRole:'review' as const},{allowedPaths:[]},
+    {allowedPaths:['../bad']},{gitBaseline:'HEAD'},{worktreeMode:'auto' as const},{webSearch:true}]) {
+    assert.throws(() => publicationAccess({...task, ...changed},true));
+  }
+});
+
+test('execution receipts require an actual test command and numeric exit status, preserving no command arguments', () => {
+  for (const [raw,command] of [
+    ['npm run typecheck:node','npm run typecheck:node'], ['/bin/bash -lc "npm test"','npm test'],
+    ['"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "npm test"','npm test'],
+    ['node --test test/real.test.js','node --test'], ['./gradlew testDebugUnitTest','gradlew testDebugUnitTest'],
+    ['gradlew.bat test','gradlew test'], ['.\\gradlew.bat :app:connectedDebugAndroidTest','gradlew connectedDebugAndroidTest'],
+  ]) assert.deepEqual(observedPublicationTest(raw,1),{command,exitCode:1});
+  for (const raw of ['echo npm test','npm test || true','npm test --help','npm test --api-key example','npm test\nfalse',
+    './gradlew testDebugUnitTest -Pkey=example','npm test; npm test','pytest --collect-only','npm test | cat']) {
+    assert.equal(observedPublicationTest(raw,0),undefined);
+  }
+  assert.equal(observedPublicationTest('npm test',null),undefined);
+  assert.ok(Object.keys(publicationEnvironment()).every(key=>!key.toUpperCase().startsWith('BRIDGE_')));
+});
+
+test('AGY publication permissions deny shell, MCP and unscoped reads of external workspaces, including nodes ordinarily configured for turbo', () => {
+  for (const paths of [[], ['src/demo.ts']]) {
+    const args = publicationAgyArgs(process.cwd(), paths);
+    const settings = JSON.parse(args[args.indexOf('--settings') + 1]);
+    assert.ok(args.includes('--sandbox')); assert.ok(args.includes('--disable-slash-commands'));
+    assert.ok(!args.includes('--dangerously-skip-permissions'));
+    assert.equal(settings.allowNonWorkspaceAccess,false);
+    assert.ok(settings.permissions.deny.includes('mcp(*)') && settings.permissions.deny.includes('command(*)'));
+    assert.ok(settings.permissions.deny.includes('unsandboxed(*)'));
+    assert.equal(settings.permissions.deny.includes('write_file(*)'),!paths.length);
+    assert.deepEqual(settings.permissions.allow,paths.map(p=>'write_file('+join(process.cwd(),p)+')'));
+  }
+  assert.equal(agyPublicationFailure('Error: authentication required'),'collab_agy_publication_login_required');
+  assert.equal(agyPublicationFailure('rpc error: upstream transport ended: EOF'),'collab_agy_publication_network_error');
+  assert.equal(agyPublicationFailure('private diagnostic'),'collab_agy_publication_process_failed');
+});
 
 test('a worker drains sequential tasks, shares only its own answer and diff, and interrupts requests for permission', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'aianywhere-worker-'));

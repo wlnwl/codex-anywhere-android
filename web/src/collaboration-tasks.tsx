@@ -33,7 +33,7 @@ function taskStatus(task: CollabTask, review?: CollabTask) {
   return statusLabels[task.status];
 }
 
-function PublishedPatch({ load }: { load: () => Promise<string> }) {
+export function PublishedPatch({ load }: { load: () => Promise<string> }) {
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState('');
   const [loading, setLoading] = useState(false);
@@ -53,6 +53,21 @@ function PublishedPatch({ load }: { load: () => Promise<string> }) {
     {open && (loading ? <p role="status">{t('正在读取补丁…', 'Loading patch…')}</p>
       : error ? <p role="alert">{t('无法读取或验证此补丁，请重新打开重试。', 'Could not read or verify this patch. Reopen to retry.')}</p>
       : <CodePreview content={content} language="diff" />)}
+  </div>;
+}
+
+export function TaskApproval({ approval, busy, decide }: {
+  approval: NonNullable<CollabTask['approval']>; busy: boolean; decide(decision: 'allow' | 'deny'): void;
+}) {
+  const awaiting = approval.decision === null;
+  return <div className="collab-result" role="group" aria-label={t('操作审批', 'Operation approval')}>
+    <h4>{awaiting ? t('请求执行的操作', 'Requested operation') : approval.decision === 'allow'
+      ? t('已允许一次', 'Allowed once') : t('已拒绝', 'Denied')}</h4>
+    <pre>{approval.summary}</pre>
+    {awaiting && <div className="collab-approval-actions">
+      <button type="button" disabled={busy} onClick={() => decide('allow')}>{t('允许一次', 'Allow once')}</button>
+      <button type="button" disabled={busy} onClick={() => decide('deny')}>{t('拒绝', 'Deny')}</button>
+    </div>}
   </div>;
 }
 
@@ -80,7 +95,6 @@ export function CollaborationTasks({ tasks, name, busy, onRetry, onDecision, loa
     const worktree = task.worktree || task.reviewEvidence?.worktree;
     const manualRetry = !task.reviewOfTaskId && task.status === 'failed' && review?.status !== 'queued' && review?.status !== 'running';
     const approval = task.status === 'running' ? task.approval : undefined;
-    const awaiting = approval?.decision === null;
     return <li key={task.id} id={'task-detail-' + task.id}>
         <details>
           <summary><span className={'collab-status ' + task.status}>{taskStatus(task, review)}</span><strong>{task.title}</strong>
@@ -120,15 +134,7 @@ export function CollaborationTasks({ tasks, name, busy, onRetry, onDecision, loa
               {t('已检查，重新排队', 'Reviewed · Queue again')}</button>
           </>}
         </details>
-        {approval && <div className="collab-result" role="group" aria-label={t('操作审批', 'Operation approval')}>
-          <h4>{awaiting ? t('请求执行的操作', 'Requested operation') : approval.decision === 'allow'
-            ? t('已允许一次', 'Allowed once') : t('已拒绝', 'Denied')}</h4>
-          <pre>{approval.summary}</pre>
-          {awaiting && <div className="collab-approval-actions">
-            <button type="button" disabled={busy} onClick={() => onDecision(task.id, approval.id, 'allow')}>{t('允许一次', 'Allow once')}</button>
-            <button type="button" disabled={busy} onClick={() => onDecision(task.id, approval.id, 'deny')}>{t('拒绝', 'Deny')}</button>
-          </div>}
-        </div>}
+        {approval && <TaskApproval approval={approval} busy={busy} decide={decision => onDecision(task.id, approval.id, decision)} />}
       </li>;
   }
   return <section className="collab-section">

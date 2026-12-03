@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CollabMember, CollabProject } from '../../src/shared/collaboration';
 import { CollaborationRoom } from './collaboration-room';
+import { publicationIssue } from './room-publication';
 import { CollaborationFiles } from './collaboration-files';
 import { AgentChannelsPanel, channelDisplayName, historicalChannel, type BotArkMode, type BotArkNodes, type Channel } from './agent-channels';
 import { BotArkPanel } from './botark-panel';
@@ -37,11 +38,13 @@ function errorLabel(err: unknown) {
   if (code === 'collab_mention_ambiguous') return t('多个项目成员使用这个名称。请从 @ 候选列表选择具体成员。', 'Several project members use this name. Choose a member from the @ suggestions.');
   if (code === 'collab_mention_unknown' || code === 'collab_mention_invalid') return t('请从 @ 候选列表选择已启用的项目成员。', 'Choose an enabled project member from the @ suggestions.');
   if (code === 'collab_web_search_unavailable') return t('请选择支持联网搜索的 Agent。', 'Choose an agent that supports web search.');
+  if (code.startsWith('collab_publication_') || code === 'git_baseline_missing' || code === 'workspace_unavailable') return publicationIssue(code);
   return code;
 }
 
 export default function CollaborationBoard({ request, revision, relayOnline, deviceIds, onlineIds, labels, onClose, view, setView, isOwner }: BoardProps) {
   const [projects, setProjects] = useState<CollabProject[] | null>(null);
+  const [viewerId, setViewerId] = useState<string>();
   const [channels, setChannels] = useState<Channel[]>([]);
   const [botArkMode, setBotArkMode] = useState<BotArkMode>('desktop');
   const [botArkNodes, setBotArkNodes] = useState<BotArkNodes>();
@@ -74,9 +77,9 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
   useEffect(() => {
     if (!relayOnline) return;
     let current = true;
-    request<{ projects: CollabProject[]; agentCatalog?: CatalogEntry[]; channels?: Channel[]; botArkMode?: BotArkMode; botArkNodes?: BotArkNodes; canManageChannels?: boolean }>('collab.list', {}).then(response => {
+    request<{ projects: CollabProject[]; viewerId?: string; agentCatalog?: CatalogEntry[]; channels?: Channel[]; botArkMode?: BotArkMode; botArkNodes?: BotArkNodes; canManageChannels?: boolean }>('collab.list', {}).then(response => {
       if (current) {
-        setProjects(response.projects); setChannels(response.channels ?? []);
+        setProjects(response.projects); setViewerId(response.viewerId); setChannels(response.channels ?? []);
         setBotArkMode(response.botArkMode ?? 'desktop');
         setBotArkNodes(response.botArkNodes);
         setCatalog(response.agentCatalog ?? []);
@@ -177,7 +180,7 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
                 onlineIds={onlineIds} labels={{...labels, ...Object.fromEntries(catalog.map(c => [c.id, c.name]))}}
                 busy={busy} commit={commit} selected={selectedWorker} onSelect={setSelectedWorker} />
             </section>
-          : view === 'board' && <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
+          : view === 'board' && <ProjectWorkspace key={project.id} project={project} viewerId={viewerId} deviceIds={deviceIds} onlineIds={onlineIds}
               labels={labels} busy={busy} commit={commit} request={request} revision={revision}
               channels={channels} botArkMode={botArkMode} botArkNodes={botArkNodes} catalog={catalog} canManageChannels={canManageChannels} connectAgent={() => setView('local')} connectPersonal={() => setView('botark')} refresh={() => setRefresh(value => value + 1)} />}
       </>}
@@ -185,8 +188,8 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
   </main>;
 }
 
-function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, botArkMode, botArkNodes, catalog, canManageChannels, refresh, connectAgent, connectPersonal }: Devices & {
-  project: CollabProject; busy: boolean; commit: Commit; request: Request; revision: number;
+function ProjectWorkspace({ project, viewerId, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, botArkMode, botArkNodes, catalog, canManageChannels, refresh, connectAgent, connectPersonal }: Devices & {
+  project: CollabProject; viewerId?: string; busy: boolean; commit: Commit; request: Request; revision: number;
   channels: Channel[]; botArkMode: BotArkMode; botArkNodes?: BotArkNodes; catalog: CatalogEntry[]; canManageChannels: boolean; refresh: () => void; connectAgent: () => void; connectPersonal: () => void;
 }) {
   const [tab, setTab] = useState<'room' | 'tasks' | 'settings'>('room');
@@ -227,7 +230,8 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
     if (isBotArkProvider(channel.provider)) return t('已绑定 BotArk 账号', 'BotArk account linked');
     return channel.provider === 'dot' ? t('已配置事件桥', 'Event bridge configured') : t('API 已启用', 'API enabled');
   };
-  const tasks = project.tasks.filter(task => !task.roomMessageId).sort((a, b) => b.createdAt - a.createdAt);
+  const tasks = project.tasks.filter(task => !task.roomMessageId && !task.publicationId).sort((a, b) => b.createdAt - a.createdAt);
+  const loadPatch = async (taskId: string) => (await request<{content: string}>('collab.taskPatch', { projectId: project.id, taskId })).content;
 
   async function submitTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -273,14 +277,14 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         .map(([value, label]) => <button key={value} type="button" aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>
           {label}{value === 'tasks' && <span>{tasks.length}</span>}</button>)}
     </nav>
-    <div hidden={tab !== 'room'}><CollaborationRoom project={project} busy={busy} commit={commit} assign={assignMessage}
+    <div hidden={tab !== 'room'}><CollaborationRoom project={project} viewerId={viewerId} memberName={name} loadPatch={loadPatch} busy={busy} commit={commit} assign={assignMessage}
       configure={() => setTab('settings')} connectPersonal={canManageChannels ? connectPersonal : undefined}
       agents={catalog.filter(agent => enabledMembers.some(member => member.deviceId === agent.id)).map(agent => ({
         ...agent, name: name(agent.id), aliases: [...agent.aliases, agent.name], availability: availability(agent.id), online: onlineIds.includes(agent.id),
       }))} /></div>
     <section hidden={tab !== 'tasks'} aria-label={t('任务', 'Tasks')}>
     <CollaborationTasks tasks={tasks} name={name} busy={busy}
-      loadPatch={async taskId => (await request<{content: string}>('collab.taskPatch', { projectId: project.id, taskId })).content}
+      loadPatch={loadPatch}
       onDecision={(taskId, approvalId, decision) => void commit('collab.decideApproval', { projectId: project.id, taskId, approvalId, decision })}
       onRetry={taskId => void commit('collab.retryTask', { projectId: project.id, taskId })} />
     <section className="collab-section">

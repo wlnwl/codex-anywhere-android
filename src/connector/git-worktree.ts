@@ -33,11 +33,7 @@ export function key(...ids: string[]) {
   return createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0, 24);
 }
 
-export async function prepareTaskWorktree(cwd: string, assignment: CollabAssignment, signal: AbortSignal,
-  store = join(process.env.BRIDGE_STATE_DIR || join(homedir(), '.aianywhere'), 'worktrees')): Promise<TaskWorktree | null> {
-  const mode = assignment.task.worktreeMode;
-  if (!mode || mode === 'off') return null;
-  if (mode !== 'auto' && mode !== 'required') throw new Error('collab_invalid_worktree_mode');
+export async function registeredGitBase(cwd: string, signal: AbortSignal, optional = false) {
   let root: string;
   try {
     const { stdout } = await git(cwd, ['rev-parse', '--show-toplevel'], signal);
@@ -45,7 +41,7 @@ export async function prepareTaskWorktree(cwd: string, assignment: CollabAssignm
   } catch (error) {
     const reason = error as GitError;
     signal.throwIfAborted();
-    if (mode === 'auto' && reason.stderr?.toString().startsWith('fatal: not a git repository (or any')) return null;
+    if (optional && reason.stderr?.toString().startsWith('fatal: not a git repository (or any')) return null;
     if (reason.code === 'ENOENT') throw new Error('collab_git_unavailable');
     throw new Error('collab_git_worktree_required');
   }
@@ -59,11 +55,25 @@ export async function prepareTaskWorktree(cwd: string, assignment: CollabAssignm
   const initial = (await git(root, ['rev-parse', '--verify', 'HEAD^{commit}'], signal).catch(() => {
     throw new Error('collab_git_committed_base_required');
   })).stdout.toString().trim();
+  return { root, initial };
+}
+
+export async function prepareTaskWorktree(cwd: string, assignment: CollabAssignment, signal: AbortSignal,
+  store = join(process.env.BRIDGE_STATE_DIR || join(homedir(), '.aianywhere'), 'worktrees')): Promise<TaskWorktree | null> {
+  const mode = assignment.task.worktreeMode;
+  if (!mode || mode === 'off') return null;
+  if (mode !== 'auto' && mode !== 'required') throw new Error('collab_invalid_worktree_mode');
+  const checkout = await registeredGitBase(cwd, signal, mode === 'auto');
+  if (!checkout) return null;
+  const { root, initial } = checkout;
+  const expected = assignment.task.publicationId ? assignment.task.gitBaseline : undefined;
+  if (expected && initial !== expected) throw new Error('collab_publication_baseline_mismatch');
   const baseRef = 'refs/aianywhere/bases/' + key(assignment.projectId, assignment.task.workflowId ?? assignment.task.id);
   // The first connector to claim a task pins the local workflow base; parallel claims read the winner.
   try { await git(root, ['update-ref', baseRef, initial, ''], signal); }
   catch { signal.throwIfAborted(); }
   const base = (await git(root, ['rev-parse', '--verify', baseRef + '^{commit}'], signal)).stdout.toString().trim();
+  if (expected && base !== expected) throw new Error('collab_publication_baseline_mismatch');
 
   await mkdir(store, { recursive: true, mode: 0o700 });
   if (!(await lstat(store)).isDirectory()) throw new Error('collab_git_worktree_store_invalid');
@@ -141,7 +151,8 @@ export async function applyPrerequisitePatches(tree: TaskWorktree, patches: NonN
   if (!tree.integrated) tree.inheritedTree = (await git(tree.path, [...repo, 'write-tree'], signal)).stdout.toString().trim();
 }
 
-export async function captureWorktreePatch(tree: TaskWorktree, baseline: string, signal: AbortSignal, requireResolved = tree.integrated) {
+export async function captureWorktreePatch(tree: TaskWorktree, baseline: string, signal: AbortSignal, requireResolved = tree.integrated,
+  allowedPaths?: string[]) {
   // Start with the actual staging state and mark untracked, non-ignored files as intent-to-add
   // in a private index. The worker's real index and user-created commits stay untouched.
   if (relative(tree.path, await realpath(tree.path))) throw new Error('collab_git_worktree_moved');
@@ -151,9 +162,17 @@ export async function captureWorktreePatch(tree: TaskWorktree, baseline: string,
   const index = join(temp, 'index');
   try {
     await copyFile(join(tree.gitDir, 'index'), index);
-    await git(tree.path, [...repository, 'add', '--intent-to-add', '--all', '--', '.'], signal, { index });
+    await git(tree.path, [...repository, 'add', ...(allowedPaths ? [] : ['--intent-to-add']), '--all', '--', '.'], signal, { index });
+    const snapshot = allowedPaths ? ['--cached', '--ignore-submodules=none'] : [];
+    if (allowedPaths) {
+      const { stdout } = await git(tree.path, [...repository, 'diff', ...snapshot, '--name-only', '--no-renames', '-z', baseline, '--', '.'], signal, { index });
+      if (!isUtf8(stdout) || stdout.toString('utf8').split('\0').some(path => path &&
+        !allowedPaths.some(allowed => path === allowed || path.startsWith(allowed + '/')))) {
+        throw new Error('collab_publication_path_out_of_scope');
+      }
+    }
     if (requireResolved) await checkConflictMarkers(tree, signal, index);
-    return (await git(tree.path, [...repository, 'diff', '--no-color', '--binary', '--no-ext-diff', '--no-textconv',
+    return (await git(tree.path, [...repository, 'diff', ...snapshot, '--no-color', '--binary', '--no-ext-diff', '--no-textconv',
       '--src-prefix=a/', '--dst-prefix=b/', baseline, '--', '.'], signal, { index, maxBuffer: COLLAB_PATCH_MAX_BYTES })).stdout;
   } finally {
     await rm(index, { force: true });
@@ -162,12 +181,12 @@ export async function captureWorktreePatch(tree: TaskWorktree, baseline: string,
   }
 }
 
-export async function worktreeHandoff(tree: TaskWorktree, result: string, signal: AbortSignal): Promise<{
+export async function worktreeHandoff(tree: TaskWorktree, result: string, signal: AbortSignal, allowedPaths?: string[]): Promise<{
   result: string; worktreePatchHash?: string; worktreePatch?: string; needsExport?: boolean;
 }> {
   const summary = result + '\n\nGit worktree: ' + tree.path + '\nBranch: ' + tree.branch + '\nBase: ' + tree.base;
   try {
-    const patch = await captureWorktreePatch(tree, tree.inheritedTree ?? tree.base, signal);
+    const patch = await captureWorktreePatch(tree, tree.inheritedTree ?? tree.base, signal, tree.integrated, allowedPaths);
     if (!patch.length) return { result: summary };
     if (isUtf8(patch)) {
       const content = patch.toString('utf8');
