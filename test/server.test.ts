@@ -25,11 +25,12 @@ const CONNECTOR_TOKEN = 'connector-token-that-is-longer-than-32-characters';
 test('owner-managed API workers run selected jobs and dependent plan steps through the authenticated relay', {timeout: 20_000}, async t => {
   const providerRequests: { model: string; prompt: string }[] = [];
   const secret = 'fixture-credential-only';
+  const scriptedReplies: string[] = [];
   const channels = new AgentChannels(null, { fetch: async (_url, init) => {
     const body = JSON.parse(String(init?.body));
     const prompt = String(body.messages.at(-1).content);
     providerRequests.push({ model: body.model, prompt });
-    const text = prompt === 'Reply with OK.' ? 'OK' : 'handoff-' + providerRequests.length;
+    const text = scriptedReplies.shift() ?? (prompt === 'Reply with OK.' ? 'OK' : 'handoff-' + providerRequests.length);
     return Response.json({ choices: [{ message: { content: text }, finish_reason: 'stop' }] });
   } });
   const relay = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, agentChannels: channels });
@@ -133,6 +134,28 @@ test('owner-managed API workers run selected jobs and dependent plan steps throu
   assert.equal(providerRequests.length, 6);
   assert.match(providerRequests.at(-1)!.prompt, /Discuss deployment/);
   assert.doesNotMatch(providerRequests.at(-1)!.prompt, /handoff-5|private task/);
+
+  scriptedReplies.push('Draft ready.\n@Editor Check the release date.',
+    'The release date is Friday.\n@Author Incorporate my review.', 'Final release note: Friday.');
+  const addressed = { projectId, messageId: crypto.randomUUID(), text: '@Author Please draft the release note.' };
+  const invited = await rpc(member, 'collab.room.send', addressed);
+  assert.equal(invited.ok, true, invited.error);
+  const original = invited.data.project.tasks.at(-1);
+  assert.equal(original.targetDeviceId, a.id);
+  const withCall = await waitForTask(original.id);
+  const call = withCall.tasks.find((task: { roomParentTaskId?: string }) => task.roomParentTaskId === original.id);
+  assert.equal(call?.targetDeviceId, b.id);
+  assert.equal(call.roomMessageId, addressed.messageId);
+  assert.equal(call.instructions, 'Check the release date.');
+  const withReturn = await waitForTask(call.id);
+  const followUp = withReturn.tasks.find((task: { roomReturnForTaskId?: string }) => task.roomReturnForTaskId === original.id);
+  assert.equal(followUp?.targetDeviceId, a.id);
+  const finished = await waitForTask(followUp.id);
+  assert.equal(finished.tasks.at(-1).result, 'Final release note: Friday.');
+  assert.equal((await rpc(member, 'collab.room.send', addressed)).ok, true);
+  assert.deepEqual(providerRequests.slice(6).map(row => row.model), ['author-model', 'editor-model', 'author-model']);
+  assert.match(providerRequests[7].prompt, /Draft ready/);
+  assert.match(providerRequests[8].prompt, /The release date is Friday/);
 });
 const nextJson = (socket) => once(socket, 'message').then(([data]) => JSON.parse(data.toString()));
 

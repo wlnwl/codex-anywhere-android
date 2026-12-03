@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { resolveRoomMentions, roomMentionDraft, type AgentMentionTarget } from '../../src/shared/agent-mentions';
 import { COLLAB_ROOM_MAX_TARGETS, COLLAB_ROOM_MAX_TEXT, type CollabProject } from '../../src/shared/collaboration';
 import { MessageMarkdown } from './message-markdown';
 import { dateLocale, t } from './i18n';
 
-export type RoomAgent = { id: string; name: string; runtime: string; availability: string; online: boolean; webSearch?: boolean };
+export type RoomAgent = AgentMentionTarget & { runtime: string; availability: string; online: boolean };
 
 type RoomProps = {
   project: CollabProject;
@@ -17,21 +18,47 @@ type RoomProps = {
 
 const timeFormat = new Intl.DateTimeFormat(dateLocale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+function matchesQuery(agent: RoomAgent, query: string) {
+  const normalized = query.normalize('NFKC').toLowerCase();
+  return [agent.name, agent.id, ...agent.aliases].some(label => label.normalize('NFKC').toLowerCase().includes(normalized));
+}
+
 export function CollaborationRoom({ project, agents, busy, commit, assign, configure, connectPersonal }: RoomProps) {
   const [text, setText] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [webSearch, setWebSearch] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
   const [sending, setSending] = useState(false);
+  const [draft, setDraft] = useState<ReturnType<typeof roomMentionDraft>>(null);
+  const [activeChoice, setActiveChoice] = useState(0);
   const sent = useRef({ signature: '', id: '' });
   const input = useRef<HTMLTextAreaElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const composing = useRef(false);
+  const hintId = useId();
+  const listId = useId();
+  const choices = draft ? agents.filter(agent => matchesQuery(agent, draft.query)) : [];
+  const activeOption = choices[activeChoice] ?? choices[0];
   const messages = project.roomMessages || [];
   const replies = project.tasks.filter(task => task.roomMessageId);
-  const targets = agents.filter(agent => selected.includes(agent.id));
-  const searchAvailable = targets.length > 0 && targets.every(agent => agent.webSearch);
-  const canSend = !busy && !sending && !!text.trim() && targets.length === selected.length;
+  let mentions: string[] = [];
+  let problem = '';
+  try {
+    mentions = resolveRoomMentions(text, agents);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : '';
+    problem = reason === 'collab_mention_ambiguous'
+      ? t('有多个成员符合这个名称。请用提及菜单选择具体成员。', 'Several members match this name. Choose one from the mention menu.')
+      : reason === 'collab_mention_unknown'
+        ? t('没有找到被提及的项目成员。请检查名称或从提及菜单中选择。', 'A mentioned member was not found. Check the name or use the mention menu.')
+        : t('成员名称格式有误。请用 @[成员名] 或从提及菜单中选择。', 'Use @[member name] or choose from the mention menu.');
+  }
+  const invited = [...new Set([...selected, ...mentions])];
+  const targets = agents.filter(agent => invited.includes(agent.id));
+  if (invited.length > COLLAB_ROOM_MAX_TARGETS) problem = t(`一条消息最多邀请 ${COLLAB_ROOM_MAX_TARGETS} 个成员。`, `Invite up to ${COLLAB_ROOM_MAX_TARGETS} members per message.`);
+  const searchAvailable = !problem && targets.length === invited.length && targets.length > 0 && targets.every(agent => agent.webSearch);
+  const canSend = !busy && !sending && !!text.trim() && !problem && targets.length === invited.length;
   useEffect(() => {
     const pane = timeline.current;
     if (pane && pinned.current) pane.scrollTop = pane.scrollHeight;
@@ -40,14 +67,14 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!canSend) return;
-    const payload = { projectId: project.id, text: text.trim(), targetDeviceIds: selected, ...(webSearch && searchAvailable && { webSearch: true }) };
+    const payload = { projectId: project.id, text, targetDeviceIds: invited, ...(webSearch && searchAvailable && { webSearch: true }) };
     const signature = JSON.stringify(payload);
     if (sent.current.signature !== signature) sent.current = { signature, id: crypto.randomUUID() };
     setSending(true);
     const result = await commit('collab.room.send', { ...payload, messageId: sent.current.id });
     setSending(false);
     if (result) {
-      setText(''); setSelected([]); setWebSearch(false); sent.current.signature = ''; pinned.current = true;
+      setText(''); setSelected([]); setWebSearch(false); setDraft(null); sent.current.signature = ''; pinned.current = true;
       if (timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
       input.current?.focus();
     }
@@ -56,6 +83,50 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
   function toggleAgent(id: string) {
     setWebSearch(false);
     setSelected(values => values.includes(id) ? values.filter(value => value !== id) : [...values, id]);
+  }
+
+  function mentionAtCaret(field: HTMLTextAreaElement) {
+    const start = field.selectionStart ?? field.value.length;
+    const range = start === (field.selectionEnd ?? start) ? roomMentionDraft(field.value, start) : null;
+    // Once prose follows a finished name, an explicit picker opens at the caret.
+    if (range && /\s/u.test(range.query) && !agents.some(agent => matchesQuery(agent, range.query))) return null;
+    return range;
+  }
+
+  function updateDraft(field: HTMLTextAreaElement) {
+    setDraft(mentionAtCaret(field));
+    setActiveChoice(0);
+  }
+
+  function openPicker() {
+    const field = input.current;
+    if (!field) return;
+    const start = field.selectionStart ?? text.length;
+    const end = field.selectionEnd ?? start;
+    const partial = mentionAtCaret(field);
+    field.focus();
+    setDraft({ start: partial?.start ?? start, end, query: '' });
+    setActiveChoice(0);
+  }
+
+  function insertMention(agent: RoomAgent) {
+    const field = input.current;
+    if (!field || !draft) return;
+    const id = agent.id;
+    let label = id;
+    if (!/[\]\r\n]/.test(agent.name) && !agent.name.endsWith(' · ' + id.replace(/^api:/, '').slice(0, 8))) {
+      try {
+        if (resolveRoomMentions(`@[${agent.name}]`, agents)[0] === id) label = agent.name;
+      } catch { /* Duplicate names require an exact route ID. */ }
+    }
+    const { start, end } = draft;
+    const prefix = start && !/\s/.test(text[start - 1]) ? ' ' : '';
+    const insertion = prefix + `@[${label}] `;
+    const next = text.slice(0, start) + insertion + text.slice(end);
+    if (next.length > COLLAB_ROOM_MAX_TEXT) return;
+    setText(next); setDraft(null);
+    field.focus();
+    requestAnimationFrame(() => field.setSelectionRange(start + insertion.length, start + insertion.length));
   }
 
   function insertDiagram() {
@@ -100,6 +171,10 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
                 <span className="room-role">Agent</span>
                 <time dateTime={new Date(reply.updatedAt).toISOString()}>{timeFormat.format(reply.updatedAt)}</time>
                 {reply.status === 'completed' && reply.result && <button type="button" className="room-assign" onClick={() => assign(reply.result, reply.targetDeviceId ?? undefined)}>{t('分配为任务', 'Create task')}</button>}</div>
+                {reply.roomParentTaskId && <div className="room-invitation"><strong>{reply.roomReturnForTaskId
+                  ? t(`${reply.roomCallerName || 'Agent'} 回传给 ${name}`, `${reply.roomCallerName || 'Agent'} returned this to ${name}`)
+                  : t(`由 ${reply.roomCallerName || 'Agent'} 邀请`, `Invited by ${reply.roomCallerName || 'Agent'}`)}</strong>
+                  <span>{reply.instructions}</span></div>}
                 {reply.status === 'completed' ? <div className="progress-markdown"><MessageMarkdown text={reply.result} highlightCode /></div>
                   : reply.status === 'failed' ? <p className="collab-error">{t('回复失败', 'Reply failed')} · {reply.result}</p>
                   : <p className="room-reply-status">{approval ? t('等待批准', 'Awaiting approval') : reply.status === 'running' ? t('正在回复…', 'Replying…') : t('等待节点领取', 'Waiting for worker')}</p>}
@@ -111,13 +186,52 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
         </article>)}
       </div>
       <form className="room-composer" onSubmit={send}>
-        {!!selected.length && <div className="room-targets">{selected.map(id => <button type="button" key={id} disabled={sending} onClick={() => toggleAgent(id)}
-          aria-label={t('移除 ', 'Remove ') + (agents.find(agent => agent.id === id)?.name || id)}>@{agents.find(agent => agent.id === id)?.name || id} ×</button>)}</div>}
+        {!!invited.length && <div className="room-targets" aria-label={t('本条消息邀请的成员', 'Members invited to this message')}>{invited.map(id => {
+          const name = agents.find(agent => agent.id === id)?.name || id;
+          return selected.includes(id) ? <button type="button" key={id} disabled={sending} onClick={() => toggleAgent(id)}
+            aria-label={t('取消侧栏邀请 ', 'Remove roster invitation for ') + name}>@{name} ×</button>
+            : <span key={id} title={t('正文中提及的成员', 'Mentioned in the message')}>@{name}</span>;
+        })}</div>}
         {targets.some(agent => agent.id.startsWith('api:')) && <p className="collab-help">{t('本条消息和近期讨论将发给选中的模型 API。', 'This message and recent discussion will be sent to the selected model API.')}</p>}
-        <textarea ref={input} aria-label={t('群消息', 'Group message')} placeholder={t('给项目成员发消息…', 'Message this project…')} rows={3}
-          value={text} maxLength={COLLAB_ROOM_MAX_TEXT} readOnly={sending} onChange={event => setText(event.target.value)}
-          onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.form?.requestSubmit(); }} />
+        <div className="room-mention-field"><textarea ref={input} aria-label={t('群消息', 'Group message')} aria-invalid={!!problem} aria-describedby={problem ? hintId : undefined}
+          aria-autocomplete="list" aria-controls={draft ? listId : undefined} aria-activedescendant={activeOption ? listId + '-' + activeOption.id : undefined}
+          placeholder={t('发消息，输入 @成员名 邀请成员回复…', 'Message the project. Use @name to invite a member…')} rows={3}
+          value={text} maxLength={COLLAB_ROOM_MAX_TEXT} readOnly={sending} onChange={event => {
+            setText(event.currentTarget.value);
+            if (!composing.current) updateDraft(event.currentTarget);
+          }}
+          onCompositionStart={() => { composing.current = true; setDraft(null); }}
+          onCompositionEnd={event => { composing.current = false; updateDraft(event.currentTarget); }}
+          onClick={event => updateDraft(event.currentTarget)} onBlur={() => setDraft(null)}
+          onKeyUp={event => { if (!composing.current && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) updateDraft(event.currentTarget); }}
+          onKeyDown={event => {
+            if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+              event.preventDefault(); event.currentTarget.form?.requestSubmit(); return;
+            }
+            if (!draft) return;
+            if (event.key === 'Escape') { event.preventDefault(); setDraft(null); return; }
+            if (!activeOption) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault();
+              const next = (choices.indexOf(activeOption) + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
+              setActiveChoice(next);
+              document.getElementById(listId + '-' + choices[next].id)?.scrollIntoView?.({ block: 'nearest' });
+            } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
+              event.preventDefault(); insertMention(activeOption);
+            }
+          }} />
+          {draft && <div className="room-mention-list" id={listId} role="listbox" aria-label={t('可提及的项目成员', 'Project member suggestions')}>
+            {choices.map(agent => <button key={agent.id} id={listId + '-' + agent.id} type="button" role="option" tabIndex={-1}
+              aria-selected={agent.id === activeOption?.id} onMouseDown={event => event.preventDefault()} onClick={() => insertMention(agent)}>
+              {agents.some(other => other.id !== agent.id && other.name === agent.name) ? agent.name + ' · ' + agent.id : agent.name}</button>)}
+            {!choices.length && <span role="presentation">{t('没有匹配的成员', 'No matching members')}</span>}
+          </div>}
+        </div>
+        {problem && <p className="collab-error" id={hintId} role="status">{problem}</p>}
         <div className="room-actions">
+          <button className="room-mention" type="button" aria-haspopup="listbox" aria-expanded={!!draft} aria-controls={draft ? listId : undefined}
+            disabled={sending || !agents.length} onMouseDown={event => event.preventDefault()} onClick={openPicker}>{t('@ 提及成员', '@ Mention member')}</button>
           <button type="button" disabled={sending} onClick={insertDiagram} title={t('插入可编辑的 Mermaid 流程图', 'Insert an editable Mermaid diagram')}>{t('插入图表', 'Insert diagram')}</button>
           <label className="room-search" title={!searchAvailable ? t('选择支持联网搜索的 Agent 后可启用', 'Select search-capable agents to enable') : undefined}>
             <input type="checkbox" checked={searchAvailable && webSearch} disabled={!searchAvailable || sending} onChange={e => setWebSearch(e.target.checked)} />{t('联网搜索', 'Web search')}</label>
@@ -129,7 +243,7 @@ export function CollaborationRoom({ project, agents, busy, commit, assign, confi
       <div className="room-people-title"><h3>{t('邀请 Agent', 'Invite agents')}</h3><span>{agents.length}</span></div>
       <p>{t('选中的 Agent 会收到近期讨论，并在这里回复。', 'Selected agents receive the recent discussion and reply here.')}</p>
       <div className="room-roster">{agents.map(agent => <button type="button" key={agent.id} aria-pressed={selected.includes(agent.id)} title={agent.name}
-        disabled={sending || (!selected.includes(agent.id) && selected.length >= COLLAB_ROOM_MAX_TARGETS)} onClick={() => toggleAgent(agent.id)}>
+        disabled={sending || (!invited.includes(agent.id) && invited.length >= COLLAB_ROOM_MAX_TARGETS)} onClick={() => toggleAgent(agent.id)}>
         <span className="room-avatar agent" aria-hidden="true">{[...agent.name][0]}</span>
         <span className="room-person"><strong>{agent.name}</strong><small><i className={agent.online ? 'online' : ''} />{agent.availability}{agent.webSearch && t(' · 可搜索', ' · Search')}</small></span>
         <span className="room-select-marker" aria-hidden="true">{selected.includes(agent.id) ? '✓' : '+'}</span></button>)}</div>

@@ -113,7 +113,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     ? new TeamAccounts(registryPath ? registryPath + '.team.json' : null) : null;
   const sharedFiles = new CollabFiles(registryPath ? registryPath + '.collab-files.json' : null);
   const board = new CollaborationBoard(registryPath ? registryPath + '.collab.json' : null,
-    (projectId, ids) => sharedFiles.resolve(projectId, ids));
+    (projectId, ids) => sharedFiles.resolve(projectId, ids), { agents: agentCatalog, identityForRoute: approvedIdentityForRoute });
   const channels = accounts ? options.agentChannels ?? new AgentChannels(registryPath ? registryPath + '.agents.json' : null) : null;
   const apiWorkers = channels ? new ApiTaskRunner(board, channels, notifyCollaborators) : null;
   const testingChannels = new Set<string>();
@@ -131,15 +131,25 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       const id = device.routeDeviceId;
       const socket = connectors.get(id);
       const settings = socket && workerSettings.get(socket);
-      return [{ id, name: device.label || id, aliases: settings ? [settings.runtime] : [], runtime: settings?.runtime ?? '', webSearch: settings?.webSearch === true,
+      const name = device.label || id;
+      const aliases = new Set(settings ? [settings.runtime] : []);
+      if (settings?.runtime === 'antigravity') aliases.add('agy');
+      if (name.includes(' · ')) aliases.add(name.split(' · ')[0]);
+      return [{ id, name, aliases: [...aliases], runtime: settings?.runtime ?? '', webSearch: settings?.webSearch === true,
         ...(settings?.collaborationPermissionMode ? { collaborationPermissionMode: settings.collaborationPermissionMode } : {}) }];
     });
     const nodeNames = botArkNodes();
-    const remote = (channels?.list() ?? []).filter(c => c.enabled).map(c => ({
-      id: c.id, name: c.name, runtime: c.provider, webSearch: c.webSearch === true,
-      aliases: c.botArkNode ? [...agentProviders[c.provider].aliases, c.name + ' · ' + nodeNames[c.botArkNode]] : agentProviders[c.provider].aliases,
-      ...(c.botArkNode && { botArkNode: c.botArkNode }),
-    }));
+    const channelLabels = (channels?.list() ?? []).map(channel => {
+      const node = channel.botArkNode ?? (channel.botArkMode === 'cloud' ? 'cloud' : undefined);
+      const label = node && nodeNames[node] ? channel.name + ' · ' + nodeNames[node] : channel.name;
+      return { channel, label };
+    });
+    const remote = channelLabels.filter(({ channel }) => channel.enabled).map(({ channel: c, label }) => {
+      const roomName = channelLabels.some(other => other.channel.id !== c.id && other.label === label)
+        ? label + ' · ' + c.id.replace(/^api:/, '').slice(0, 8) : label;
+      return { id: c.id, name: c.name, roomName, runtime: c.provider, webSearch: c.webSearch === true,
+        aliases: [...new Set([...agentProviders[c.provider].aliases, label, roomName])], ...(c.botArkNode && { botArkNode: c.botArkNode }) };
+    });
     return [...native, ...remote];
   }
   function approvedIdentityForRoute(route: string) {

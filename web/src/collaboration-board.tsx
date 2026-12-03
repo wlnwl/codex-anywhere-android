@@ -14,7 +14,7 @@ import { t } from './i18n';
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 type Commit = (action: string, payload: Record<string, unknown>) => Promise<CollabProject | undefined>;
 type Devices = { deviceIds: string[]; onlineIds: string[]; labels: EnvironmentLabels };
-type CatalogEntry = { id: string; name: string; aliases: string[]; runtime: string; collaborationPermissionMode?: string; webSearch?: boolean };
+type CatalogEntry = { id: string; name: string; roomName?: string; aliases: string[]; runtime: string; collaborationPermissionMode?: string; webSearch?: boolean };
 type BoardView = 'board' | 'local' | 'api' | 'botark';
 type BoardProps = Devices & { view: BoardView; setView: (view: BoardView) => void; isOwner: boolean; request: Request; revision: number; relayOnline: boolean; onClose: () => void };
 
@@ -34,6 +34,8 @@ function errorLabel(err: unknown) {
   if (code === 'collab_approval_decided') return t('其他设备已经处理了这次审批。', 'Another device already decided this request.');
   if (code === 'collab_room_busy') return t('聊天室正在处理多条回复，请稍候再发送。', 'Several replies are still pending. Please send again shortly.');
   if (code === 'collab_room_invalid_targets' || code === 'collab_unknown_target') return t('邀请的 Agent 已变更，请重新选择。', 'Invited agents have changed. Select their names again.');
+  if (code === 'collab_mention_ambiguous') return t('多个项目成员使用这个名称。请从 @ 候选列表选择具体成员。', 'Several project members use this name. Choose a member from the @ suggestions.');
+  if (code === 'collab_mention_unknown' || code === 'collab_mention_invalid') return t('请从 @ 候选列表选择已启用的项目成员。', 'Choose an enabled project member from the @ suggestions.');
   if (code === 'collab_web_search_unavailable') return t('请选择支持联网搜索的 Agent。', 'Choose an agent that supports web search.');
   return code;
 }
@@ -209,8 +211,10 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const reviewers = catalog.filter(agent => !agent.id.startsWith('api:') && agent.runtime === 'antigravity' &&
     enabledMembers.some(member => member.deviceId === agent.id));
   const name = (id: string) => {
+    const entry = catalog.find(agent => agent.id === id);
+    if (entry?.roomName) return entry.roomName;
     const channel = channels.find(c => c.id === id);
-    if (!channel) return catalog.find(agent => agent.id === id)?.name || environmentDisplayName(id, labels);
+    if (!channel) return entry?.name || environmentDisplayName(id, labels);
     const display = channelDisplayName(channel, botArkNodes);
     return channels.some(c => c.id !== id && channelDisplayName(c, botArkNodes) === display)
       ? display + ' · ' + id.replace(/^api:/, '').slice(0, 8) : display;
@@ -272,7 +276,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
     <div hidden={tab !== 'room'}><CollaborationRoom project={project} busy={busy} commit={commit} assign={assignMessage}
       configure={() => setTab('settings')} connectPersonal={canManageChannels ? connectPersonal : undefined}
       agents={catalog.filter(agent => enabledMembers.some(member => member.deviceId === agent.id)).map(agent => ({
-        ...agent, name: name(agent.id), availability: availability(agent.id), online: onlineIds.includes(agent.id),
+        ...agent, name: name(agent.id), aliases: [...agent.aliases, agent.name], availability: availability(agent.id), online: onlineIds.includes(agent.id),
       }))} /></div>
     <section hidden={tab !== 'tasks'} aria-label={t('任务', 'Tasks')}>
     <CollaborationTasks tasks={tasks} name={name} busy={busy}

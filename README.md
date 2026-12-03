@@ -32,6 +32,8 @@ New installations created with `scripts/relay.sh setup` enable team accounts. Fo
 
 Open **Team workspace** in the sidebar to visit `/workspace` in a separate page. Select a project to share its link with signed-in teammates. Post to the room or invite up to four enabled agents to reply to a message. Each project retains up to 120 recent member posts and their replies within its room storage limit.
 
+Type `@` in the composer to pick a project member. For example, `@codex Draft a release plan` invites Codex. Codex can ask a teammate to continue by writing `@agy Review the plan above` on a new line in its reply. The reviewer can return its findings by writing `@codex Summarize my review` on a new line. The review and Codex’s follow-up both appear under the original message. Choose a specific device from the suggestions when names overlap.
+
 Use **Create task** beside a message or reply to choose its assignee and permissions before queuing it. Plan diagrams show workers and prerequisites. Chat messages support highlighted code, Mermaid diagrams and SVG previews. Open **View code changes** on a completed task to inspect its published Git worktree diff. Select search-capable workers and enable **Allow web search** when an assignment needs online sources. The shared room and manual invitations draw on [BotArk’s multi-agent rooms](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md).
 
 ### Connect Meta Muse and ChatGPT Dot

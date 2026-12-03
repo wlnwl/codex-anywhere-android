@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, win32 } from 'node:path';
-import { COLLAB_PATCH_MAX_BYTES, COLLAB_PROJECT_MAX_FILES, COLLAB_ROOM_MAX_MESSAGES, COLLAB_ROOM_MAX_TARGETS, COLLAB_ROOM_MAX_TEXT, taskPrerequisites, type CollabAssignment, type CollabFile, type CollabProject, type CollabTask } from '../shared/collaboration.js';
+import { COLLAB_PATCH_MAX_BYTES, COLLAB_PROJECT_MAX_FILES, COLLAB_ROOM_MAX_CALL_DEPTH, COLLAB_ROOM_MAX_MESSAGES, COLLAB_ROOM_MAX_TURNS, COLLAB_ROOM_MAX_TARGETS, COLLAB_ROOM_MAX_TEXT, taskPrerequisites, type CollabAssignment, type CollabFile, type CollabProject, type CollabTask } from '../shared/collaboration.js';
 import { parseCollaborationPlan } from '../shared/collaboration-plan.js';
-import type { AgentMentionTarget } from '../shared/agent-mentions.js';
+import { resolveRoomMentions, roomAgentCalls, type AgentMentionTarget } from '../shared/agent-mentions.js';
 import { MAX_FRAME_BYTES } from '../shared/protocol.js';
 import { replaceFileSync } from './replace-file.js';
 
 const RESULT_BYTES = 32 * 1024;
+const ROOM_BYTES = 1024 * 1024;
 const RESULT_TRUNCATED = '[…truncated…]\n';
 const LOST_WORKER = 'Connector disconnected before reporting a result. Check the local run before retrying.';
 const RELAY_RESTARTED = 'Relay restarted before receiving a result. Check the local run before retrying.';
@@ -25,6 +26,25 @@ type BoardState = {
 };
 type Payload = Record<string, unknown>;
 type ResolveFiles = (projectId: string, ids: string[]) => CollabFile[];
+type RoomDirectory = { agents: () => readonly AgentMentionTarget[]; identityForRoute: (id: string) => string | undefined };
+
+function roomMembers(project: CollabProject, bindings: Record<string, string>, agents: readonly AgentMentionTarget[],
+  identityForRoute: RoomDirectory['identityForRoute']) {
+  return agents.filter(agent => project.members.some(member => member.enabled && member.deviceId === agent.id) &&
+    !!bindings['route:' + agent.id] && bindings['route:' + agent.id] === identityForRoute(agent.id));
+}
+
+function roomTask(messageId: string, callerName: string, agent: AgentMentionTarget, instructions: string, webSearch: boolean): CollabTask {
+  const now = Date.now();
+  return { id: randomUUID(), roomMessageId: messageId, roomAgentName: agent.roomName ?? agent.name, ...(webSearch && { webSearch }),
+    title: 'Group chat · ' + callerName, instructions, targetDeviceId: agent.id, worktreeMode: 'off',
+    workspaceEdits: false, status: 'queued', deviceId: null, fileIds: [], result: '', createdAt: now, updatedAt: now };
+}
+
+function roomSize(project: CollabProject, replies: CollabTask[]) {
+  return Buffer.byteLength(JSON.stringify(project.roomMessages ?? [])) + Buffer.byteLength(JSON.stringify(replies)) +
+    replies.filter(task => task.status === 'queued' || task.status === 'running').length * RESULT_BYTES;
+}
 
 function textField(value: unknown, limit: number, optional = false) {
   if (optional && value == null) return '';
@@ -206,7 +226,7 @@ export class CollaborationBoard {
   private transientPatches = new Map<string, string>();
   private state: BoardState = { version: 1, projects: [], bindings: {}, claims: {} };
 
-  constructor(readonly path: string | null, private resolveFiles: ResolveFiles) {
+  constructor(readonly path: string | null, private resolveFiles: ResolveFiles, private roomDirectory?: RoomDirectory) {
     if (!path || !existsSync(path)) return;
     const saved = JSON.parse(readFileSync(path, 'utf8')) as BoardState;
     if (saved.version !== 1 || !Array.isArray(saved.projects) || !saved.bindings || !saved.claims) {
@@ -269,6 +289,22 @@ export class CollaborationBoard {
     return { content };
   }
 
+  private roomPeers(state: BoardState, project: CollabProject, source: CollabTask) {
+    if (!this.roomDirectory || !source.roomMessageId || source.roomReturnForTaskId) return;
+    const turns = project.tasks.filter(task => task.roomMessageId === source.roomMessageId);
+    const remaining = COLLAB_ROOM_MAX_TURNS - turns.length;
+    if (remaining <= 0) return;
+    const members = roomMembers(project, state.bindings[project.id], this.roomDirectory.agents(), this.roomDirectory.identityForRoute);
+    if (!members.some(agent => agent.id === source.deviceId)) return;
+    const participants = new Set(turns.map(task => task.targetDeviceId));
+    const parent = turns.find(task => task.id === source.roomParentTaskId);
+    const callerId = parent?.targetDeviceId && state.bindings[project.id]['route:' + parent.targetDeviceId] === state.claims[parent.id]?.deviceIdentity &&
+      !turns.some(t => t.roomReturnForTaskId === parent.id) ? parent.targetDeviceId : null;
+    const eligible = members.filter(agent => (!source.webSearch || agent.webSearch) && (agent.id === callerId ||
+      ((source.roomCallDepth ?? 0) < COLLAB_ROOM_MAX_CALL_DEPTH && !participants.has(agent.id))));
+    return { members, eligible, callerId, remaining };
+  }
+
   sendRoomMessage(payload: Payload, author: { id: string; name: string }, agents: readonly AgentMentionTarget[],
     identityForRoute: (id: string) => string | undefined) {
     const state = structuredClone(this.state);
@@ -276,40 +312,42 @@ export class CollaborationBoard {
     const messages = project.roomMessages ??= [];
     const id = textField(payload.messageId, 36);
     if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) throw new Error('collab_room_invalid_id');
-    const text = textField(payload.text, COLLAB_ROOM_MAX_TEXT);
+    // Markdown indentation determines whether an @ is a request or a code example.
+    const text = payload.text;
+    if (typeof text !== 'string' || !text.trim() || text.length > COLLAB_ROOM_MAX_TEXT) throw new Error('collab_invalid_text');
     const targets = payload.targetDeviceIds ?? [];
     if (!Array.isArray(targets) || targets.length > COLLAB_ROOM_MAX_TARGETS || new Set(targets).size !== targets.length ||
         targets.some(id => typeof id !== 'string' || !id || id.length > 128)) throw new Error('collab_room_invalid_targets');
     const webSearch = wantsWebSearch(payload.webSearch);
     const existing = messages.find(message => message.id === id);
     if (existing) {
-      if (existing.authorId !== author.id || existing.text !== text || Boolean(existing.webSearch) !== webSearch || JSON.stringify(existing.targetDeviceIds) !== JSON.stringify(targets)) {
+      if (existing.authorId !== author.id || existing.text !== (existing.explicitTargetDeviceIds ? text : text.trim()) || Boolean(existing.webSearch) !== webSearch ||
+          JSON.stringify(existing.explicitTargetDeviceIds ?? existing.targetDeviceIds) !== JSON.stringify(targets)) {
         throw new Error('collab_room_message_conflict');
       }
       return { project };
     }
-    const invited = targets.map(target => {
-      const agent = agents.find(item => item.id === target);
-      const binding = state.bindings[project.id]['route:' + target];
-      if (!agent || !binding || binding !== identityForRoute(target) ||
-          !project.members.some(member => member.deviceId === target && member.enabled)) throw new Error('collab_unknown_target');
+    const members = roomMembers(project, state.bindings[project.id], agents, identityForRoute);
+    const ids = [...new Set([...targets, ...resolveRoomMentions(text, members)])];
+    if (ids.length > COLLAB_ROOM_MAX_TARGETS) throw new Error('collab_room_invalid_targets');
+    const invited = ids.map(target => {
+      const agent = members.find(item => item.id === target);
+      if (!agent) throw new Error('collab_unknown_target');
       return agent;
     });
     if (webSearch && (!invited.length || invited.some(agent => !agent.webSearch))) throw new Error('collab_web_search_unavailable');
     const createdAt = Date.now();
-    messages.push({ id, authorId: author.id, authorName: author.name, text, createdAt, targetDeviceIds: targets, ...(webSearch && { webSearch }) });
+    messages.push({ id, authorId: author.id, authorName: author.name, text, createdAt, targetDeviceIds: ids,
+      explicitTargetDeviceIds: targets, ...(webSearch && { webSearch }) });
     for (const agent of invited) {
-      project.tasks.push({ id: randomUUID(), roomMessageId: id, roomAgentName: agent.name, ...(webSearch && { webSearch }),
-        title: 'Group chat · ' + author.name, instructions: text, targetDeviceId: agent.id,
-        worktreeMode: 'off', workspaceEdits: false, status: 'queued', deviceId: null, fileIds: [], result: '', createdAt, updatedAt: createdAt });
+      project.tasks.push(roomTask(id, author.name, agent, text, webSearch));
     }
 
     // Bound each room's contribution to the board, including space for pending replies.
     const replies = project.tasks.filter(task => task.roomMessageId);
-    let roomBytes = Buffer.byteLength(JSON.stringify(messages)) + Buffer.byteLength(JSON.stringify(replies)) +
-      replies.filter(task => task.status === 'queued' || task.status === 'running').length * RESULT_BYTES;
+    let roomBytes = roomSize(project, replies);
     const active = new Set(replies.filter(task => task.status === 'queued' || task.status === 'running').map(task => task.roomMessageId));
-    while (messages.length > COLLAB_ROOM_MAX_MESSAGES || roomBytes > 1024 * 1024) {
+    while (messages.length > COLLAB_ROOM_MAX_MESSAGES || roomBytes > ROOM_BYTES) {
       const index = messages.findIndex(message => message.id !== id && !active.has(message.id));
       if (index < 0) throw new Error('collab_room_busy');
       const [oldest] = messages.splice(index, 1);
@@ -357,6 +395,12 @@ export class CollaborationBoard {
         if (!identity) throw new Error('collab_connector_not_approved');
         state.bindings[project.id]['route:' + deviceId] = identity;
         project.members.push({ deviceId, workspace, enabled: payload.enabled });
+        for (const task of project.tasks) {
+          if (task.status === 'queued' && task.targetDeviceId === deviceId && task.roomReturnForTaskId &&
+              state.claims[task.roomReturnForTaskId]?.deviceIdentity !== identity) {
+            failTask(task, 'The original caller is no longer bound to this project route.');
+          }
+        }
       }
     } else if (action === 'collab.addTask' || action === 'collab.addWorkflow' || action === 'collab.addPlan') {
       const webSearch = wantsWebSearch(payload.webSearch);
@@ -460,6 +504,8 @@ export class CollaborationBoard {
       const task = getTask(project, payload.taskId);
       if (task.status !== 'failed') throw new Error('collab_task_not_failed');
       if (task.targetDeviceId?.startsWith('api:') && !identityForRoute(task.targetDeviceId)) throw new Error('collab_unknown_target');
+      if (task.roomReturnForTaskId && task.targetDeviceId &&
+          identityForRoute(task.targetDeviceId) !== state.claims[task.roomReturnForTaskId]?.deviceIdentity) throw new Error('collab_unknown_target');
       if (task.reviewOfTaskId || project.tasks.some(review => review.reviewOfTaskId === task.id &&
           (review.status === 'queued' || review.status === 'running'))) throw new Error('collab_review_pending');
       this.resolveFiles(project.id, task.fileIds);
@@ -480,6 +526,7 @@ export class CollaborationBoard {
       if (!member) continue;
       for (const task of project.tasks) {
         if (task.status !== 'queued' || (task.targetDeviceId && task.targetDeviceId !== deviceId)) continue;
+        if (task.roomReturnForTaskId && this.state.claims[task.roomReturnForTaskId]?.deviceIdentity !== deviceIdentity) continue;
         if (task.webSearch && !capabilities.webSearch) continue;
         if (task.reviewOfTaskId && (!canReview || project.reviewDeviceId !== deviceId)) continue;
         if (task.resumeAfterReviewId) {
@@ -532,6 +579,34 @@ export class CollaborationBoard {
       scope: source.scope, expectedOutput: source.expectedOutput, workflowId: source.workflowId, ...task.reviewEvidence } : undefined;
     const reviewed = task.resumeAfterReviewId ? getTask(project, task.resumeAfterReviewId) : undefined;
     const previous = review ? [] : previousResults(project, task, materializesPatches);
+    if (task.roomMessageId) {
+      if (task.roomParentTaskId) {
+        const message = project.roomMessages!.find(item => item.id === task.roomMessageId)!;
+        const parent = getTask(project, task.roomParentTaskId);
+        previous.push(JSON.stringify({ author: message.authorName, text: message.text }),
+          task.roomReturnForTaskId
+            ? JSON.stringify({ yourRequest: parent.instructions, replyFrom: task.roomCallerName, text: parent.result })
+            : JSON.stringify({ author: task.roomCallerName, text: parent.result.slice(0, COLLAB_ROOM_MAX_TEXT) }));
+        if (task.roomReturnForTaskId) previous.push('Room routing: Your teammate has returned a result. Respond in this discussion; this is the final handoff.');
+      }
+      const peers = this.roomPeers(state, project, task);
+      if (peers?.eligible.length) {
+        let roster = 'Room routing: Start a new line with the exact mention and a concrete request.';
+        const ordered = [...peers.eligible].sort((a, b) => Number(b.id === peers.callerId) - Number(a.id === peers.callerId));
+        for (const agent of ordered) {
+          const name = agent.roomName ?? agent.name;
+          const readable = '@[' + name + ']';
+          const mention = !/[\r\n\]]/.test(name) && roomAgentCalls(readable + ' check', peers.members)[0]?.target === agent.id
+            ? readable : '@[' + agent.id + '] (' + JSON.stringify(name) + ')';
+          const line = agent.id === peers.callerId
+            ? 'Return to your direct caller once by placing their mention and your result/request on a new line: ' + mention
+            : 'Ask teammate: ' + mention;
+          if (roster.length + line.length + 1 > 2000) break;
+          roster += '\n' + line;
+        }
+        previous.push(roster);
+      }
+    }
     if (reviewed) previous.push(JSON.stringify({ failedAttempt: reviewed.reviewEvidence, reviewerHandoff: reviewed.result }));
     const resumeWorktree = reviewed?.reviewEvidence?.deviceId === deviceId ? reviewed.reviewEvidence.worktree : undefined;
     const assignment: CollabAssignment = { projectId: project.id, projectName: project.name, workspace: selected.workspace, ...(supportsLargePatches && { largePatchesSupported: true }),
@@ -656,6 +731,33 @@ export class CollaborationBoard {
       }
     }
     if (status === 'failed') enqueueReview(project, task);
+    if (task.roomMessageId && status === 'completed' && result === payload.result && result.includes('@')) {
+      const peers = this.roomPeers(state, project, task);
+      if (peers?.eligible.length) {
+        const replies = project.tasks.filter(row => row.roomMessageId);
+        let available = Math.min(ROOM_BYTES - roomSize(project, replies), MAX_FRAME_BYTES * 0.9 - this.boardSize(state));
+        const targets = new Map(peers.eligible.map(agent => [agent.id, agent]));
+        let remaining = peers.remaining;
+        for (const { target, request } of roomAgentCalls(result, peers.members)) {
+          const peer = targets.get(target);
+          if (!peer || request.length > COLLAB_ROOM_MAX_TEXT) continue;
+          const child = roomTask(task.roomMessageId, task.roomAgentName!, peer, request, !!task.webSearch);
+          child.roomParentTaskId = task.id;
+          child.roomCallerName = task.roomAgentName;
+          if (target === peers.callerId) {
+            child.roomReturnForTaskId = task.roomParentTaskId;
+            child.roomCallDepth = task.roomCallDepth;
+          } else child.roomCallDepth = (task.roomCallDepth ?? 0) + 1;
+          // A full queue must still accept the speaker's original answer.
+          const bytes = Buffer.byteLength(JSON.stringify(child)) + 1 + RESULT_BYTES + 1024;
+          if (bytes > available) continue;
+          project.tasks.push(child);
+          targets.delete(target);
+          available -= bytes;
+          if (--remaining === 0) break;
+        }
+      }
+    }
     this.commit(state);
     return { ok: true };
   }
@@ -676,7 +778,7 @@ export class CollaborationBoard {
     return false;
   }
 
-  private commit(state: BoardState) {
+  private boardSize(state: BoardState) {
     // Reserve room for terminal results so a full board remains finishable.
     let reserve = 0;
     for (const project of state.projects) {
@@ -689,7 +791,11 @@ export class CollaborationBoard {
         else if (project.reviewDeviceId && !task.roomMessageId && !reviewed.has(task.id)) reserve += 3 * (RESULT_BYTES + 1024) + 8192;
       }
     }
-    if (Buffer.byteLength(JSON.stringify(state.projects)) + reserve > MAX_FRAME_BYTES * 0.9) {
+    return Buffer.byteLength(JSON.stringify(state.projects)) + reserve;
+  }
+
+  private commit(state: BoardState) {
+    if (this.boardSize(state) > MAX_FRAME_BYTES * 0.9) {
       throw new Error('collab_board_full');
     }
     if (this.path) {

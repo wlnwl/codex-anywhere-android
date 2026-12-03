@@ -13,6 +13,8 @@ export type CollabMember = {
 export const COLLAB_ROOM_MAX_TEXT = 4000;
 export const COLLAB_ROOM_MAX_TARGETS = 4;
 export const COLLAB_ROOM_MAX_MESSAGES = 120;
+export const COLLAB_ROOM_MAX_TURNS = 8;
+export const COLLAB_ROOM_MAX_CALL_DEPTH = 2;
 
 export type CollabRoomMessage = {
   id: string;
@@ -20,6 +22,7 @@ export type CollabRoomMessage = {
   authorName: string;
   text: string;
   targetDeviceIds: string[];
+  explicitTargetDeviceIds?: string[];
   webSearch?: boolean;
   createdAt: number;
 };
@@ -41,6 +44,10 @@ export type CollabTask = {
   webSearch?: boolean;
   roomMessageId?: string;
   roomAgentName?: string;
+  roomParentTaskId?: string;
+  roomReturnForTaskId?: string;
+  roomCallerName?: string;
+  roomCallDepth?: number;
   reviewOfTaskId?: string;
   reviewEvidence?: CollabReviewEvidence;
   reviewDecision?: 'retry' | 'blocked';
