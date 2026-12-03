@@ -70,8 +70,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; 
 .startup-orbit i:nth-child(2) { top: 50%; right: -3px; background: appearance.surface(#8c76ed); animation: startup-node 1.8s ease-in-out infinite .25s; }
 .startup-orbit i:nth-child(3) { bottom: 5px; left: 49px; width: 4px; height: 4px; animation: startup-node 1.8s ease-in-out infinite .55s; }
 .startup-mark { position: relative; width: 60px; height: 60px; display: grid; place-items: center; filter: drop-shadow(0 16px 26px appearance.shadow(rgba(26, 64, 156, .38))); }
-.startup-mark span { position: relative; z-index: 1; color: #f5f8ff; font-size: 19px; font-weight: 800; }
-.startup-mark::before { position: absolute; inset: 4px; border: 1px solid appearance.line(rgba(147, 179, 255, .32)); border-radius: 18px; background: linear-gradient(145deg, appearance.surface(#3977ed), appearance.surface(#5239c5)); box-shadow: inset 0 1px 0 appearance.shadow(rgba(255, 255, 255, .14)); content: ''; }
+.startup-brand-mark { display: block; border-radius: 16px; }
 .startup-mark i { position: absolute; inset: 0; border: 1px solid appearance.line(rgba(101, 149, 239, .18)); border-top-color: appearance.line(#8bb0ff); border-radius: 21px; animation: startup-spin 1.4s cubic-bezier(.55, .2, .45, .8) infinite; }
 .startup-copy { position: relative; z-index: 1; display: grid; justify-items: center; gap: 8px; }
 .startup-copy > strong { color: appearance.text(#c5d2e8); font-size: 11px; letter-spacing: .19em; }
@@ -94,17 +93,11 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; 
   box-shadow: 0 30px 90px appearance.shadow(rgba(0, 0, 0, .45));
 }
 .brand-mark {
-  width: 48px;
-  height: 48px;
-  display: grid;
-  place-items: center;
+  display: block;
   border-radius: 15px;
-  color: white;
-  background: linear-gradient(145deg, appearance.surface(#3977ed), appearance.surface(#6d3cd9));
   box-shadow: 0 12px 30px appearance.shadow(rgba(65, 94, 230, .32));
-  font-weight: 800;
 
-  &.small { width: 40px; height: 40px; margin: 0 auto; border-radius: 13px; }
+  &.small { margin: 0 auto; border-radius: 13px; }
 }
 .eyebrow { margin: 24px 0 5px; color: appearance.text(#7ca6ff); font-size: 11px; font-weight: 800; letter-spacing: .16em; }
 .login-card h1 { margin: 0; font-size: 28px; letter-spacing: -.03em; }

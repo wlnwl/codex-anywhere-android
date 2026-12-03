@@ -11,6 +11,7 @@ import { CollaborationPermissions, CollaborationPlanForm, CollaborationWebSearch
 import { environmentDisplayName, type EnvironmentLabels } from './execution-environments';
 import { CollaborationTasks, statusLabels } from './collaboration-tasks';
 import { t } from './i18n';
+import { BrandMark } from './brand-mark';
 
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 type Commit = (action: string, payload: Record<string, unknown>) => Promise<CollabProject | undefined>;
@@ -127,7 +128,7 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
 
   return <main className="collab-board workspace-page" aria-labelledby="collab-title">
     <header className="collab-head"><div className="workspace-head-inner">
-      <div className="workspace-brand"><span className="workspace-brand-mark" aria-hidden="true">A</span>
+      <div className="workspace-brand"><BrandMark className="workspace-brand-mark" size={29} />
         <span>AI Anywhere</span><span className="workspace-head-divider" aria-hidden="true">/</span>
         <h1 id="collab-title">{view === 'board' ? t('协作工作台', 'Team workspace') : t('连接其他 Agent', 'Connect another agent')}</h1></div>
       <a className="workspace-back" href="/" onClick={event => {

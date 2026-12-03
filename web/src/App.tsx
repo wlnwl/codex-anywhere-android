@@ -45,6 +45,7 @@ import { useFilePreviews } from './file-preview-client';
 import { restoreOwnedTurn } from './owned-turn';
 import { t } from './i18n';
 import { AppearanceToggle } from './appearance-toggle';
+import { BrandMark } from './brand-mark';
 import { adoptDeliveryThread, confirmedDelivery, useDeliveryNotice, visibleDelivery, type MessageDelivery } from './message-delivery';
 import {
   buildQuestionReply, normalizeAsyncQuestions, normalizeQuestionReplies, questionReplyText, type QuestionReply,
@@ -2430,7 +2431,7 @@ export default function App({ initialPairingInput = null, workspacePage = false 
       <main className="login-shell">
         <div className="login-appearance"><AppearanceToggle /></div>
         <section className="login-card">
-          <div className="brand-mark">A</div>
+          <BrandMark />
           <p className="eyebrow">PRIVATE BRIDGE</p>
           <h1>{t('连接 AI Anywhere', 'Connect to AI Anywhere')}</h1>
           <p className="login-copy">{t('使用管理员生成的十分钟单次配对链接连接这台设备。', 'Connect this device with a ten-minute, single-use pairing link from the administrator.')}</p>
@@ -2531,7 +2532,7 @@ export default function App({ initialPairingInput = null, workspacePage = false 
         >
           <section className="new-session-dialog" role="dialog" aria-modal="true" aria-labelledby="new-session-title">
             <header className="new-session-dialog-head">
-              <p className="eyebrow">CODEX ANYWHERE</p>
+              <p className="eyebrow">AI ANYWHERE</p>
               <h2 id="new-session-title">{t('新建会话', 'New session')}</h2>
               <span>{t('选择项目并发送第一条消息；创建前，当前会话保持不变。', 'Choose a project and send the first message. The current session stays unchanged until creation.')}</span>
             </header>

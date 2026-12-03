@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { dateLocale, t } from './i18n';
 import { AppearanceToggle } from './appearance-toggle';
+import { BrandMark } from './brand-mark';
 import './team-account.css';
 
 export type TeamSession = { id: string; username: string; role: 'owner' | 'member' };
@@ -76,7 +77,7 @@ export function TeamLogin({ configured, canBootstrap, request, online, onSignedI
   return <main className="login-shell">
     <div className="login-appearance"><AppearanceToggle /></div>
     <section className="login-card team-login-card">
-      <div className="brand-mark">A</div>
+      <BrandMark />
       <h1>{awaitingOwner ? t('等待管理员初始化', 'Waiting for owner setup')
         : configured ? t('登录 AI Anywhere', 'Sign in to AI Anywhere') : t('建立团队管理员', 'Create the team owner')}</h1>
       <p className="login-copy">{awaitingOwner

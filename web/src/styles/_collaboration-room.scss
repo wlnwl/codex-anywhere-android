@@ -22,8 +22,7 @@
 .workspace-head-inner { min-height: 62px; margin: 0 auto; max-width: 1280px; justify-content: space-between; gap: 12px; }
 .workspace-brand { gap: 10px; min-width: 0; font-size: 15px; font-weight: 650; }
 .workspace-brand-mark {
-  display: grid; place-items: center; width: 29px; height: 29px; border-radius: 8px;
-  background: var(--appearance-control, #253952); color: var(--room-key); font-weight: 800;
+  display: block; flex: none; border-radius: 8px;
 }
 .workspace-head-divider { color: var(--workspace-muted); opacity: .65; }
 .workspace-brand h1 { margin: 0; font-size: 15px; font-weight: 600; }

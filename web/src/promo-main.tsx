@@ -174,7 +174,7 @@ function SessionDrawerPreview() {
       <button className="drawer-backdrop" type="button" tabIndex={-1} />
       <aside className="sidebar open">
         <div className="sidebar-head">
-          <p className="eyebrow">CODEX ANYWHERE</p>
+          <p className="eyebrow">AI ANYWHERE</p>
           <div className="sidebar-actions">
             <button className="sidebar-tool" type="button" tabIndex={-1}><SidebarIcon name="plus" /></button>
             <button className="sidebar-tool" type="button" tabIndex={-1}><SidebarIcon name="search" /></button>

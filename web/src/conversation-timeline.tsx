@@ -10,6 +10,7 @@ import { t } from './i18n';
 import type { TextPreviewDocument, TurnDiffDocument } from './app-types';
 import type { QuestionReply } from '../../src/shared/async-questions';
 import { AsyncQuestionCard } from './async-question-card';
+import { BrandMark } from './brand-mark';
 
 const MessageBubble = lazy(() => import('./message-bubble').then((module) => ({
   default: module.MessageBubble,
@@ -142,7 +143,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         )}
         {!timeline.length && !awaitingVisibleHistory && (
           <div className="empty-conversation">
-            <div className="brand-mark small">C</div>
+            <BrandMark className="brand-mark small" size={40} />
             <h2>{threadId
               ? t('这个分页暂无消息', 'No messages on this page')
               : creatingNewSession

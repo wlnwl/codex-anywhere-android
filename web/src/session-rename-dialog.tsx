@@ -61,7 +61,7 @@ export function SessionRenameDialog({
     >
       <form className="new-session-dialog rename-session-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-session-title" onSubmit={submit}>
         <header className="new-session-dialog-head">
-          <p className="eyebrow">CODEX ANYWHERE</p>
+          <p className="eyebrow">AI ANYWHERE</p>
           <h2 id="rename-session-title">{t('修改会话名称', 'Rename session')}</h2>
           <span>{t('名称会同步到当前执行环境中的原会话。', 'The name is synced to the original task in the current execution environment.')}</span>
         </header>
