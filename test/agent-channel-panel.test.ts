@@ -127,14 +127,14 @@ test('cloud assistant directory distinguishes readiness and account state, uses 
       if (action === 'agent.botark.refresh') {
         reads.push(String(payload.node));
         if (reads.length === 1) return new Promise<typeof directory>(resolve => { finishFirstWindowsRead = resolve; }) as Promise<T>;
-        return { ready: true, bots: [bot] } as T;
+        return { ready: true, bots: [payload.node === 'windows' ? { ...bot, platform:'cue', name:'PC helper' } : bot] } as T;
       }
       if (action === 'collab.configureMember') {
         joins.push(String(payload.deviceId));
         return {} as T;
       }
       assert.equal(action, 'agent.botark.import');
-      assert.deepEqual(payload, { node: reads.at(-1), platform: bot.platform, botId: bot.id, accountId: bot.accountId });
+      assert.deepEqual(payload, { node: reads.at(-1), platform: reads.at(-1) === 'windows' ? 'cue' : bot.platform, botId: bot.id, accountId: bot.accountId });
       return { channel: { id: 'api:' + payload.node } } as T;
     };
     await act(async () => root.render(createElement(BotArkPanel, {
@@ -153,6 +153,9 @@ test('cloud assistant directory distinguishes readiness and account state, uses 
     assert.doesNotMatch(document.body.textContent!, /Stale Windows bot/);
     await act(async () => button('加入「Team」').click());
     await choose('windows');
+    const cueRow = [...document.querySelectorAll('li')].find(row => row.textContent?.includes('PC helper'))!;
+    assert.match(cueRow.textContent!, /Cue · BotArk/);
+    assert.doesNotMatch(cueRow.textContent!, /Muse/);
     await act(async () => button('加入「Team」').click());
     assert.deepEqual(reads, ['windows', 'cloud', 'windows']);
     assert.deepEqual(joins, ['api:cloud', 'api:windows']);

@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { CollabProject } from '../../src/shared/collaboration';
-import { isBotArkProvider } from '../../src/shared/agent-providers';
+import { agentProviders, botArkProviders, isBotArkProvider, type BotArkPlatform } from '../../src/shared/agent-providers';
 import { botArkNodeName, channelDisplayName, historicalChannel, type BotArkMode, type BotArkNode, type BotArkNodes, type Channel } from './agent-channels';
 import { t } from './i18n';
 
-type Bot = { id: string; accountId: string; name: string; accountName: string; platform: 'meta-muse' | 'dot'; status: string };
+type Bot = { id: string; accountId: string; name: string; accountName: string; platform: BotArkPlatform; status: string };
 type Directory = { ready?: boolean; bots: Bot[] };
 type Props = { project?: CollabProject; channels: Channel[]; mode: BotArkMode; nodes?: BotArkNodes; online: boolean; refresh(): void;
   request<T>(action: string, payload: Record<string, unknown>): Promise<T> };
@@ -43,7 +43,7 @@ export function BotArkPanel(props: Props) {
   const { mode, nodes } = props;
   const node = selection && nodes?.[selection] ? selection : nodes?.windows ? 'windows' : 'cloud';
   return <section className="collab-section">
-    <h3>Meta Muse / ChatGPT Dot</h3>
+    <h3>{mode === 'cloud' ? 'Meta Muse / ChatGPT Dot / Cue' : 'Meta Muse / ChatGPT Dot'}</h3>
     {mode === 'cloud' && nodes && <label className="collab-fields">{t('助手所在设备', 'Assistant device')}
       <select value={node} onChange={e => setSelection(e.target.value as BotArkNode)}>
         {(['windows', 'cloud'] as const).filter(id => nodes[id]).map(id => <option key={id} value={id}>
@@ -108,11 +108,11 @@ function BotArkDirectory({ project, channels, mode, nodes, node, online, refresh
     {!secure && <p role="alert">{t('请通过 HTTPS 或本机回环地址连接个人助手。', 'Open the workspace over HTTPS or localhost to link personal assistants.')}</p>}
     {native ? <>
       <p className="collab-help">{windows
-        ? t('选择这台电脑上已登录的 Muse 或 Dot。执行任务时请保持电脑和 BotArk 运行。', 'Choose a Muse or Dot account signed in on this PC. Keep the PC and BotArk running while it works.')
-        : t('在云端 BotArk 中登录 Muse 或 Dot，再选择要加入项目的账号。电脑关机后，云端助手仍可运行。', 'Sign in to Muse or Dot in cloud BotArk, then select an account. Cloud assistants can keep working when your PC is off.')} {t('Dot 使用该设备上选中的会话。', 'Dot uses the chat selected on this device.')}</p>
+        ? t('选择这台电脑上已登录的助手。执行任务时请保持电脑和 BotArk 运行。', 'Choose an assistant signed in on this PC. Keep the PC and BotArk running while it works.')
+        : t('在云端 BotArk 登录助手，再选择要加入项目的账号。电脑关机后，云端助手仍可运行。', 'Sign in to the assistant in cloud BotArk and select its account. Cloud assistants can keep working when your PC is off.')} {t('Dot 使用该设备上选中的会话。', 'Dot uses the chat selected on this device.')}</p>
       <button type="button" disabled={disabled} onClick={() => setReadVersion(v => v + 1)}>{reading ? t('正在读取助手…', 'Loading assistants…') : windows ? t('读取本机助手', 'Load PC assistants') : t('读取云端助手', 'Load cloud assistants')}</button>
       {directory?.ready === false && <p role="status">{errors.botark_cloud_not_ready}</p>}
-      {directory?.ready && !bots?.length && <p role="status">{botArkNodeName(node, nodes)} · {t('账号目录已就绪，尚无 Muse 或 Dot 助手。请在该设备的 BotArk 添加助手并登录，然后重新读取。', 'The account list is ready and has no Muse or Dot assistants. Add an assistant and sign in on this device, then reload.')}</p>}
+      {directory?.ready && !bots?.length && <p role="status">{botArkNodeName(node, nodes)} · {t('账号目录已就绪，尚无可用助手。请在该设备的 BotArk 添加助手并登录，然后重新读取。', 'The account list is ready and has no assistants. Add an assistant and sign in on this device, then reload.')}</p>}
     </> : <>
     <p className="collab-help">{t('先在 BotArk 桌面登录要使用的个人助手，再从「移动同步」复制配对链接。选择账号后，就能在项目里邀请它回复或给它分配任务。', 'Sign in to your assistant in BotArk Desktop, then copy its Mobile Sync pairing link. Select an account to invite it to a room or assign tasks.')}</p>
     <p className="collab-help">{t('任务使用助手当前的桌面会话。回复期间请保持该助手的账号和会话不变。', 'Tasks use the assistant’s active desktop chat. Keep its account and chat selected until the reply arrives.')}</p>
@@ -127,7 +127,7 @@ function BotArkDirectory({ project, channels, mode, nodes, node, online, refresh
     })}>{t('刷新助手列表', 'Refresh assistants')}</button>
     </>}
     {(!native || directory?.ready) && bots && bots.length > 0 && <ul className="collab-members">{bots.map(bot => <li key={JSON.stringify([bot.platform, bot.id, bot.accountId])}>
-      <div><strong>{bot.name}</strong><span className="collab-meta">{[bot.platform === 'dot' ? 'ChatGPT Dot' : 'Meta Muse', bot.accountName, statusLabels[bot.status] ?? bot.status].filter(Boolean).join(' · ')}</span></div>
+      <div><strong>{bot.name}</strong><span className="collab-meta">{[agentProviders[botArkProviders[bot.platform]].label, bot.accountName, statusLabels[bot.status] ?? bot.status].filter(Boolean).join(' · ')}</span></div>
       <button disabled={disabled || (native && bot.status !== 'online')} onClick={() => void perform(async () => {
         const { channel } = await request<{ channel: Channel }>('agent.botark.import', { botId: bot.id, accountId: bot.accountId, ...(native && { platform: bot.platform, node }) });
         if (project) await join(channel.id, project);
@@ -136,7 +136,7 @@ function BotArkDirectory({ project, channels, mode, nodes, node, online, refresh
     </li>)}</ul>}
     {connected.length > 0 && <><h4>{t('已保存的助手', 'Saved assistants')}</h4>
       <ul className="collab-members">{connected.map(channel => <li key={channel.id}><div><strong>{channelDisplayName(channel, nodes)}</strong>
-        <span className="collab-meta">{channel.provider === 'botark-dot' ? 'ChatGPT Dot' : 'Meta Muse'}</span></div>
+        <span className="collab-meta">{agentProviders[channel.provider].label}</span></div>
         {historicalChannel(channel, mode) ? <span>{t('历史通道 · 当前模式不可用', 'Historical channel · unavailable in this mode')}</span>
           : project && (project.members.some(m => m.enabled && m.deviceId === channel.id) ? <span>{t('已加入项目', 'Project member')}</span>
           : !native && <button disabled={disabled || !channel.enabled} onClick={() => void perform(() => join(channel.id, project))}>{t('加入项目', 'Add to project')}</button>)}

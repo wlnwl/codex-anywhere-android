@@ -143,7 +143,7 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
         {view !== 'board' && <nav className="collab-connect-nav" aria-label={t('Agent 接入方式', 'Agent connection type')}>
           <button type="button" aria-pressed={view === 'local'} onClick={() => setView('local')}>{t('本地 Agent', 'Local agent')}</button>
           {canManageChannels && <button type="button" aria-pressed={view === 'api'} onClick={() => setView('api')}>{t('模型 API', 'Model API')}</button>}
-          {canManageChannels && <button type="button" aria-pressed={view === 'botark'} onClick={() => setView('botark')}>Muse / Dot</button>}
+          {canManageChannels && <button type="button" aria-pressed={view === 'botark'} onClick={() => setView('botark')}>{botArkMode === 'cloud' ? 'Muse / Dot / Cue' : 'Muse / Dot'}</button>}
           <button type="button" onClick={() => setView('board')}>{t('返回协作工作台', 'Back to team workspace')}</button>
         </nav>}
         {projects.length > 0 && <div className="collab-project-nav">

@@ -26,6 +26,23 @@ rewrite('src/main/index.ts', [
 rewrite('src/preload/index.ts', [
   ["  contextBridge.exposeInMainWorld('electron', bridge)", "  contextBridge.exposeInMainWorld('anywhereNative', { publishAccounts: (rows: unknown) => ipcRenderer.send('aianywhere:native-accounts', rows) })\n  contextBridge.exposeInMainWorld('electron', bridge)"],
 ]);
+rewrite('src/main/cue/cueOpenApi.ts', [
+  ['          afterMessageId: string(taskMessages(before.data)[0]?.id),',
+    '          afterMessageId: string(taskMessages(before.data)[0]?.id),\n' +
+    '          emptyBeforeSend: Array.isArray(object(before.data).messages) && taskMessages(before.data).length === 0,'],
+  ["(status === 'waiting'\n                    ? {", "(status === 'waiting' && !opts?.requestId?.startsWith('anywhere-cue:')\n                    ? {"],
+]);
+rewrite('src/main/cue/cueChatSocket.ts', [
+  ["      if (payloadSessionId !== sessionId) return\n\n      const payloadType",
+    "      if (payloadSessionId !== sessionId) return\n" +
+    "      if (requestId?.startsWith('anywhere-cue:')) {\n" +
+    "        if (!seenUserEcho) return\n" +
+    "        if (ev?.['type'] === 'chat' && ev['sender'] === 'user') {\n" +
+    "          settleErr(new Error('Cue received another user turn'))\n" +
+    "          return\n" +
+    "        }\n" +
+    "      }\n\n      const payloadType"],
+]);
 rewrite('src/renderer/src/main.tsx', [
   ["import '@fontsource-variable/inter'", "import './anywhere-native'\nimport '@fontsource-variable/inter'"],
 ]);
@@ -36,7 +53,7 @@ for (const [path, { original, target }] of files) {
 }
 const nativeDir = join(root, 'src/main/anywhere-native');
 await mkdir(nativeDir, { recursive: true });
-for (const name of ['host.ts', 'accounts.ts', 'muse.ts', 'dot.ts']) {
+for (const name of ['host.ts', 'accounts.ts', 'muse.ts', 'dot.ts', 'cue.ts', 'cue.upstream.test.ts']) {
   await writeFile(join(nativeDir, name), await readFile(join(overlay, name)));
 }
 await writeFile(join(root, 'src/renderer/src/anywhere-native.ts'), await readFile(join(overlay, 'publish-accounts.ts')));

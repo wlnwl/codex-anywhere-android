@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { isBotArkPlatform } from '../shared/agent-providers.js';
 import type { BotArkBot } from './botark-pairing.js';
 
 export type BotArkMode = 'cloud' | 'desktop';
@@ -62,7 +63,7 @@ export async function nativeBotArkAssistants(node: BotArkNode, fetcher: typeof f
   const packet = await callNative(node, '/v1/assistants', fetcher, AbortSignal.timeout(15_000));
   if (typeof packet.ready !== 'boolean' || !Array.isArray(packet.bots)) throw new Error('botark_cloud_invalid_response');
   const bots: BotArkBot[] = packet.bots.map((row: Record<string, unknown> | null) => {
-    if (!row || (row.platform !== 'meta-muse' && row.platform !== 'dot') ||
+    if (!row || !isBotArkPlatform(row.platform) ||
         typeof row.botId !== 'string' || !row.botId || typeof row.accountId !== 'string' || !row.accountId ||
         typeof row.name !== 'string' || typeof row.accountName !== 'string' || typeof row.status !== 'string') {
       throw new Error('botark_cloud_invalid_response');

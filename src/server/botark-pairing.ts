@@ -1,6 +1,7 @@
 import { WebSocket } from 'ws';
+import type { BotArkPlatform } from '../shared/agent-providers.js';
 
-export type BotArkBot = { id: string; accountId: string; platform: 'meta-muse' | 'dot'; name: string; accountName: string; status: string };
+export type BotArkBot = { id: string; accountId: string; platform: BotArkPlatform; name: string; accountName: string; status: string };
 export type BotArkPairing = { baseUrl: string; deviceToken: string; bots: BotArkBot[]; expires: number };
 type DesktopResponse = { ok?: boolean; app?: string; fp?: string; deviceToken?: string;
   snapshot?: { bots?: { id: string; platformId: string; name?: string; activeAccountId: string }[];

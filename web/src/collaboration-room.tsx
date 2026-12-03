@@ -269,7 +269,7 @@ export function CollaborationRoom({ project, agents, busy, viewerId, memberName,
         <span className="room-person"><strong>{agent.name}</strong><small><i className={agent.online ? 'online' : ''} />{agent.availability}{agent.webSearch && t(' · 可搜索', ' · Search')}</small></span>
         <span className="room-select-marker" aria-hidden="true">{selected.includes(agent.id) ? '✓' : '+'}</span></button>)}</div>
       {!agents.length && <button type="button" onClick={configure}>{t('配置项目 Agent', 'Configure project agents')}</button>}
-      {connectPersonal && <button type="button" onClick={connectPersonal}>{t('连接 Muse / Dot', 'Connect Muse / Dot')}</button>}
+      {connectPersonal && <button type="button" onClick={connectPersonal}>{t('连接 BotArk 助手', 'Connect a BotArk assistant')}</button>}
     </aside>
   </section>;
 }

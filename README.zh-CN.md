@@ -41,11 +41,13 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。登录后可以在网�
 
 在消息或回复旁点击「分配为任务」，核对执行节点、权限和内容后提交。计划中的依赖图会展示每步负责人和前置步骤。聊天室支持代码高亮、SVG 和 Mermaid 图表。已交付 Git worktree 补丁的任务可展开「查看代码改动」，按文件查看增删行。需要查资料时，选择支持搜索的节点并勾选「联网搜索」。独立房间和点名讨论参考了 [BotArk 的多 Agent 协作室](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md)。
 
-### 接入 Meta Muse 和 ChatGPT Dot
+### 接入 Muse、Dot 和 Cue
 
-要使用这台电脑上已登录的 Muse 和 Dot，可安装 Windows 原生版 BotArk。在「协作工作台 → Muse / Dot」选电脑名，读取助手并将指定账号加入项目。Windows 和云端账号可以同时使用，聊天和任务会交给绑定的那台设备。分配给 Windows 的任务需要电脑开机并运行 BotArk。[Windows 原生版安装和切换](deploy/native-botark/windows.md)
+本机 Codex 和 agy 也可以直接调用这些助手。构建 Node 服务后，在两个客户端中注册名为 **botark** 的 stdio MCP 服务，命令和参数分别填写 Node 与 `build/botark-mcp/index.js` 的绝对路径。客户端通过 `list_assistants` 查看助手和账号，再用 `ask_muse`、`ask_dot` 或 `ask_cue` 向选中的账号提问。服务从本机原生版 BotArk 的令牌文件读取授权。
 
-要让助手在个人电脑关机后继续运行，可在中继服务器上部署 BotArk，通过云端的私有登录窗口分别登录 Muse 和 Dot。团队管理员在「协作工作台 → 连接其他 Agent → Muse / Dot」选择云端账号并加入项目，成员就可以在聊天室邀请它，或把任务分配给它。AI Anywhere 调用 BotArk v0.18.0 的原生适配器，收到该账号本轮的文字回复后才完成任务。[云端部署与登录说明](deploy/native-botark/README.md)
+要使用这台电脑上已登录的 Muse、Dot 和 Cue，可安装 Windows 原生版 BotArk。在「协作工作台 → Muse / Dot / Cue」选电脑名，读取助手并将指定账号加入项目。Windows 和云端账号可以同时使用，聊天和任务会交给绑定的那台设备。分配给 Windows 的任务需要电脑开机并运行 BotArk。[Windows 原生版安装和切换](deploy/native-botark/windows.md)
+
+要让助手在个人电脑关机后继续运行，可在中继服务器上部署 BotArk，通过云端的私有登录窗口分别登录 Muse 和 Dot。团队管理员在「协作工作台 → 连接其他 Agent → Muse / Dot / Cue」选择云端账号并加入项目，成员就可以在聊天室邀请它，或把任务分配给它。AI Anywhere 调用 BotArk v0.18.0 的原生适配器，收到该账号本轮的文字回复后才完成任务。[云端部署与登录说明](deploy/native-botark/README.md)
 
 已有桌面部署可以通过 BotArk「移动同步」配对，连接地址由 `BRIDGE_BOTARK_URL` 指定，默认为 `http://127.0.0.1:19472`。切换到云端模式时，请从云端重新选择账号。旧通道保留原来的项目关系与任务记录。已有 dots-bridge 订阅也可以在「模型 API → ChatGPT Dot · dots-bridge」接入。[BotArk 项目说明](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md)
 

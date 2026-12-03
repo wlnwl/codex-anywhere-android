@@ -399,6 +399,8 @@ test('native BotArk channels on Windows and xjpvps keep separate identities, cre
   // This is the v1 encrypted representation written before channels carried a native node.
   const file = join(dir, 'channels.json');
   const selected = { platform: 'dot', botId: 'same-bot', accountId: 'same-account' };
+  const cue = { ...selected, platform: 'cue' };
+  const muse = { ...selected, platform: 'meta-muse' };
   const oldCloud = { id: 'api:original', name: 'Dot', provider: 'botark-dot', model: selected.botId,
     baseUrl: '', enabled: true, apiKey: '', botArkMode: 'cloud', botArkAccountId: selected.accountId };
   const key = randomBytes(32), iv = randomBytes(12);
@@ -407,6 +409,7 @@ test('native BotArk channels on Windows and xjpvps keep separate identities, cre
   await writeFile(file + '.key', key);
   await writeFile(file, JSON.stringify({ version: 1, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: encrypted.toString('base64') }));
   const requests: string[] = [];
+  const turns: string[] = [];
   let windowsOffline = false;
   const fetcher: typeof fetch = async (url, init) => {
     const { port, hostname, pathname } = new URL(String(url));
@@ -418,11 +421,13 @@ test('native BotArk channels on Windows and xjpvps keep separate identities, cre
     if (node === 'windows' && windowsOffline) throw new Error('offline');
     if (pathname === '/v1/turns') {
       const body = JSON.parse(String(init?.body));
-      assert.deepEqual([body.botId, body.accountId, body.platform], [selected.botId, selected.accountId, selected.platform]);
+      assert.deepEqual([body.botId, body.accountId], [selected.botId, selected.accountId]);
+      turns.push(node + '/' + body.platform);
       return Response.json({ text: node + ' replied' });
     }
     assert.equal(pathname, '/v1/assistants');
-    return Response.json({ ready: true, bots: [{ ...selected, name: 'Dot', accountName: node + ' account', status: 'online' }] });
+    const available = node === 'windows' ? [selected, cue, muse] : [selected];
+    return Response.json({ ready: true, bots: available.map(bot => ({ ...bot, name: 'Dot', accountName: node + ' account', status: 'online' })) });
   };
   const channels = new AgentChannels(file, { fetch: fetcher });
   const server = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, agentChannels: channels });
@@ -459,6 +464,21 @@ test('native BotArk channels on Windows and xjpvps keep separate identities, cre
   assert.equal((await rpc(member, 'agent.test', { id: win.data.channel.id })).error, 'account_forbidden');
   await Promise.all([reloaded.test(oldCloud.id), reloaded.test(win.data.channel.id)]);
   assert.deepEqual(requests.slice(-2).sort(), ['cloud/v1/turns', 'windows/v1/turns']);
+  assert.deepEqual(turns.slice(-2).sort(), ['cloud/dot', 'windows/dot']);
+  const windowsCue = { ...cue, node: 'windows' };
+  assert.equal((await rpc(member, 'agent.botark.import', windowsCue)).error, 'account_forbidden');
+  assert.equal((await rpc(owner, 'agent.botark.import', { ...cue, node:'cloud' })).error, 'botark_unknown_bot');
+  assert.equal((await rpc(owner, 'agent.botark.import', { ...windowsCue, accountId:'unknown' })).error, 'botark_unknown_bot');
+  const cueChannel = (await rpc(owner, 'agent.botark.import', windowsCue)).data.channel;
+  const museChannel = (await rpc(owner, 'agent.botark.import', { ...muse, node:'windows' })).data.channel;
+  assert.equal(cueChannel.provider, 'botark-cue');
+  assert.equal(museChannel.provider, 'botark-muse');
+  assert.equal(new Set([win.data.channel.id, cueChannel.id, museChannel.id]).size, 3);
+  assert.equal((await rpc(owner, 'agent.botark.import', windowsCue)).data.channel.id, cueChannel.id);
+  const persisted = new AgentChannels(file, { fetch: fetcher });
+  await persisted.test(cueChannel.id);
+  await persisted.test(museChannel.id);
+  assert.deepEqual(turns.slice(-2), ['windows/cue', 'windows/meta-muse']);
   windowsOffline = true;
   const count = requests.length;
   assert.equal((await rpc(owner, 'agent.botark.refresh', { node: 'windows' })).error, 'botark_cloud_unreachable');
