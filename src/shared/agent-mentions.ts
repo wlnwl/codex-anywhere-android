@@ -1,4 +1,4 @@
-export type AgentMentionTarget = { id: string; name: string; aliases: readonly string[] };
+export type AgentMentionTarget = { id: string; name: string; aliases: readonly string[]; webSearch?: boolean };
 
 function normalizeLabel(value: string) {
   return value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');

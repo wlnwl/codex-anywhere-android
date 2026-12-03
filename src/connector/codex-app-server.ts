@@ -76,6 +76,8 @@ type CodexAppServerOptions = {
   runtimeCwd?: string;
   allowedRoots?: string[];
   networkAccess?: boolean;
+  webSearch?: boolean;
+  readOnly?: boolean;
   allowFullAccess?: boolean;
   modelSettingsPath?: string;
   managedSessions?: Pick<ManagedSessions, 'has' | 'add'>;
@@ -132,6 +134,8 @@ export class CodexAppServer extends EventEmitter {
   runtimeCwd: string;
   allowedRoots: string[];
   networkAccess: boolean;
+  private readonly webSearch: boolean;
+  private readonly readOnly: boolean;
   allowFullAccess: boolean;
   child: ChildProcessWithoutNullStreams | null;
   readyPromise: Promise<void> | null;
@@ -165,6 +169,8 @@ export class CodexAppServer extends EventEmitter {
       : [];
     this.allowedRoots = configuredRoots.length ? configuredRoots : [this.runtimeCwd];
     this.networkAccess = options.networkAccess === true;
+    this.webSearch = options.webSearch === true;
+    this.readOnly = options.readOnly === true;
     this.allowFullAccess = options.allowFullAccess === true;
     this.child = null;
     this.readyPromise = null;
@@ -205,7 +211,7 @@ export class CodexAppServer extends EventEmitter {
   }
 
   private async spawnAndInitialize(bin: string): Promise<void> {
-    const child = spawn(bin, ['app-server', '--listen', 'stdio://'], {
+    const child = spawn(bin, [...(this.webSearch ? ['--search'] : []), 'app-server', '--listen', 'stdio://'], {
       cwd: this.runtimeCwd,
       env: { ...process.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'Codex Desktop' },
       shell: false,
@@ -998,8 +1004,10 @@ export class CodexAppServer extends EventEmitter {
       }
       turnContext.cwd = turnCwd;
       const appliedPermissionMode = requestedPermissionMode || (isNewThread ? 'ask' : null);
-      const permissions = appliedPermissionMode
-        ? permissionSettings(appliedPermissionMode, turnCwd, this.networkAccess) : null;
+      const permissions = this.readOnly ? {
+        thread: { sandbox: 'read-only', approvalPolicy: 'never', config: { sandbox_mode: 'read-only' } },
+        turn: { sandboxPolicy: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' },
+      } : appliedPermissionMode ? permissionSettings(appliedPermissionMode, turnCwd, this.networkAccess) : null;
       const threadParams = isNewThread && permissions
         ? { cwd: turnCwd, ...permissions.thread } : { cwd: turnCwd };
       if (resolvedThreadId) {

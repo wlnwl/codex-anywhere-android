@@ -39,6 +39,7 @@ export type AntigravityAcpOptions = {
   runtimeCwd?: string;
   allowedRoots?: string[];
   networkAccess?: boolean;
+  webSearch?: boolean;
   allowFullAccess?: boolean;
   modelSettingsPath?: string;
   sessionStorePath?: string;
@@ -178,6 +179,7 @@ export class AntigravityAcpServer extends EventEmitter {
   runtimeCwd: string;
   allowedRoots: string[];
   networkAccess: boolean;
+  private readonly webSearch: boolean;
   allowFullAccess: boolean;
   appDataDir: string;
   agentName: string;
@@ -222,6 +224,7 @@ export class AntigravityAcpServer extends EventEmitter {
       : [];
     this.allowedRoots = configuredRoots.length ? [...new Set(configuredRoots)] : [this.runtimeCwd];
     this.networkAccess = Boolean(options.networkAccess);
+    this.webSearch = options.webSearch === true;
     this.allowFullAccess = Boolean(options.allowFullAccess);
     this.appDataDir = String(options.appDataDir || '').trim();
     this.agentName = String(options.agentName || '').trim();
@@ -1119,7 +1122,10 @@ export class AntigravityAcpServer extends EventEmitter {
     const allowOptionId = String(allowOption?.optionId || 'allow');
     const rejectOptionId = String(rejectOption?.optionId || 'deny');
     const mode = this.sessionPermissionModes.get(sessionId) || 'ask';
-    if (mode === 'full' && this.allowFullAccess) {
+    const searchOption = options.find(opt => opt.kind === 'allow_once');
+    const searchTool = params.toolCall?.name;
+    const approvedSearch = this.webSearch && this.getActiveTurn(sessionId) && searchOption && searchTool === 'search_web';
+    if ((mode === 'full' && this.allowFullAccess) || approvedSearch) {
       this.writeRpc({
         jsonrpc: '2.0',
         id: message.id,

@@ -10,6 +10,20 @@ export type CollabMember = {
   enabled: boolean;
 };
 
+export const COLLAB_ROOM_MAX_TEXT = 4000;
+export const COLLAB_ROOM_MAX_TARGETS = 4;
+export const COLLAB_ROOM_MAX_MESSAGES = 120;
+
+export type CollabRoomMessage = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  targetDeviceIds: string[];
+  webSearch?: boolean;
+  createdAt: number;
+};
+
 export type CollabStatus = 'queued' | 'running' | 'completed' | 'failed';
 export type CollabReviewEvidence = { deviceId: string | null; reason: string; worktree?: CollabTask['worktree'] };
 
@@ -24,6 +38,9 @@ export type CollabTask = {
   scope?: string;
   expectedOutput?: string;
   workspaceEdits?: boolean;
+  webSearch?: boolean;
+  roomMessageId?: string;
+  roomAgentName?: string;
   reviewOfTaskId?: string;
   reviewEvidence?: CollabReviewEvidence;
   reviewDecision?: 'retry' | 'blocked';
@@ -49,6 +66,7 @@ export type CollabProject = {
   name: string;
   context: string;
   members: CollabMember[];
+  roomMessages?: CollabRoomMessage[];
   reviewDeviceId?: string;
   tasks: CollabTask[];
   createdAt: number;

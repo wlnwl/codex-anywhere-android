@@ -28,6 +28,12 @@ One relay serves one trusted development team. Members can operate its approved 
 
 New installations created with `scripts/relay.sh setup` enable team accounts. For an existing deployment, set `BRIDGE_REQUIRE_ACCOUNT=1` in the relay environment and restart. On the relay host, run `./scripts/relay.sh init-owner admin` to create the first owner and display its initial password. The owner creates members and can disable an account or revoke a device. On a new browser or phone, open the relay URL and sign in with the team username and password. The first successful sign-in registers that device. Use a password of at least 12 characters and HTTPS/WSS for remote access. The relay remembers the account through the controller's signed device identity.
 
+### Shared project rooms
+
+Open **Team workspace** in the sidebar to visit `/workspace` in a separate page. Select a project to share its link with signed-in teammates. Post to the room or invite up to four enabled agents to reply to a message. Each project retains up to 120 recent member posts and their replies within its room storage limit.
+
+Use **Create task** beside a message or reply to choose its assignee and permissions before queuing it. Plan diagrams show workers and prerequisites. Chat messages support highlighted code, Mermaid diagrams and SVG previews. Open **View code changes** on a completed task to inspect its published Git worktree diff. Select search-capable workers and enable **Allow web search** when an assignment needs online sources. The shared room and manual invitations draw on [BotArk’s multi-agent rooms](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md).
+
 ### Automatic plans, claims and Git worktrees
 
 In **Team workspace → New task → Detect tasks and dependencies**, enter one step per line. The preview identifies independent steps, overlapping paths, sequential instructions, and review or verification barriers. Set explicit prerequisites with step numbers, for example:

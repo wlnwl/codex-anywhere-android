@@ -173,6 +173,7 @@ input:not([type='range']):focus, textarea:focus { border-color: $focus !importan
   > div:first-child { min-width: 0; }
   .eyebrow { margin: 0; white-space: nowrap; }
 }
+a.sidebar-collab, a.sidebar-connect-agent { text-decoration: none; }
 .sidebar-collab {
   display: flex; flex: none; align-items: center; gap: 9px; width: 100%; margin: 4px 0 8px; padding: 10px 12px;
   border: 1px solid appearance.line(#304567); border-radius: 10px;

@@ -2,11 +2,11 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { replaceFileSync } from './replace-file.js';
 import type { AuthRole } from '../shared/auth.js';
 import type { DeviceAuthProof } from '../shared/device-auth.js';
 import {
@@ -349,7 +349,7 @@ export class DeviceRegistry {
     writeFileSync(temporary, `${JSON.stringify(this.state, null, 2)}\n`, {
       encoding: 'utf8', mode: 0o600,
     });
-    renameSync(temporary, this.filePath);
+    replaceFileSync(temporary, this.filePath);
   }
 }
 

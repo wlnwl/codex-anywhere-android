@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import { remarkLineBreaks } from './markdown-line-breaks';
 import { remarkMarkdownFile } from './markdown-file';
+import { CodePreview } from './code-preview';
 import { t } from './i18n';
 import { isRasterImageFilePath, localFileName, localFilePathFromHref, localFilePathFromRelativeHref } from './file-utils';
 import { isSvgCodeClass, isSvgFilePath, LocalSvgImage, SvgPreview } from './svg-preview';
@@ -22,6 +23,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   attachmentPath,
   basePath,
   filePreview = false,
+  highlightCode = false,
   onDownloadFile,
   onReadTextFile,
   onPreviewImage,
@@ -30,7 +32,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   attachmentPath?: string;
   basePath?: string;
   filePreview?: boolean;
-  onDownloadFile: (path: string) => void;
+  highlightCode?: boolean;
+  onDownloadFile?: (path: string) => void;
   onReadTextFile?: (path: string) => Promise<TextPreviewDocument>;
   onPreviewImage?: (path: string) => void;
 }) {
@@ -50,10 +53,15 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       if (code && isSvgCodeClass(code.props.className)) {
         return <SvgPreview source={String(code.props.children ?? '').replace(/\n$/, '')} />;
       }
+      if (highlightCode && code) {
+        const language = code.props.className?.match(/(?:^|\s)language-([\w+-]+)/)?.[1] || 'plaintext';
+        return <CodePreview content={String(code.props.children ?? '').replace(/\n$/, '')} language={language} />;
+      }
       return <pre {...props}>{children}</pre>;
     },
     a: ({ node: _node, href, children, ...props }) => {
       const localPath = localFilePathFromHref(href) || localFilePathFromRelativeHref(href, basePath);
+      if (localPath && !onDownloadFile) return <span>{children}</span>;
       if (localPath && isRasterImageFilePath(localPath) && onPreviewImage) {
         return <span className="local-image-link">
           <a {...props} href={href} onClick={(event) => {
@@ -66,7 +74,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       return localPath
         ? <a {...props} href={href} onClick={(event) => {
             event.preventDefault();
-            onDownloadFile(localPath);
+            onDownloadFile?.(localPath);
           }}>{children}</a>
         : <a {...props} href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
     },
@@ -74,6 +82,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       if (!src) return null;
       const localPath = localFilePathFromHref(src) || localFilePathFromRelativeHref(src, basePath);
       if (!localPath) return <img {...props} src={src} alt={alt || ''} loading="lazy" />;
+      if (!onDownloadFile) return <span>{alt || localFileName(localPath)}</span>;
       if (attachmentPath === localPath) return null;
       if (isRasterImageFilePath(localPath) && onPreviewImage) {
         return <button type="button" className="local-image-preview-button" onClick={() => onPreviewImage(localPath)}>
@@ -87,11 +96,11 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       return (
         <a href={src} onClick={(event) => {
           event.preventDefault();
-          onDownloadFile(localPath);
+          onDownloadFile?.(localPath);
         }}>{alt || localFileName(localPath)}</a>
       );
     },
-  }), [attachmentPath, basePath, onDownloadFile, onReadTextFile, onPreviewImage]);
+  }), [attachmentPath, basePath, highlightCode, onDownloadFile, onReadTextFile, onPreviewImage]);
   return (
     <ReactMarkdown
       remarkPlugins={filePreview ? markdownFilePlugins : markdownPlugins}

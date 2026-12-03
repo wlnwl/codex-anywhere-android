@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -273,4 +273,49 @@ test('Codex reconnect notifications wait for the final turn outcome; a dead runt
   assert.deepEqual(finished.slice(1).map(row => [row.status, row.result]), [
     ['failed', 'Upstream unreachable'], ['failed', 'Model at capacity'], ['failed', 'Codex app-server closed'],
   ]);
+});
+
+
+test('room replies use a disposable directory and deny ordinary approvals even on a full-access worker', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'project-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const job = assignment('room-reply', dir);
+  job.task.roomMessageId = 'message';
+  job.task.webSearch = true;
+  job.task.worktreeMode = 'off';
+  let scratch = '';
+  let decision: boolean | undefined;
+  let finished: BridgeFrame | undefined;
+  const runtime = new Runtime(emit => {
+    emit('approval.requested', { approvalId: 'cmd', summary: 'Run a command' });
+    setImmediate(() => { emit('turn.final', { text: 'Discussed' }); emit('turn.ended', { reason: 'completed' }); });
+  });
+  runtime.respondApproval = async (id, approved) => { decision = approved; return { approvalId: String(id), approved }; };
+  const worker = new CollaborationWorker({
+    allowedRoots: [dir], collaborationRoots: [dir], isBusy: () => false, collaborationPermissionMode: 'full',
+    createRuntime(cwd, mode, webSearch, readOnly) {
+      assert.notEqual(cwd, dir);
+      assert.equal(mode, 'ask');
+      assert.equal(readOnly, true);
+      assert.equal(webSearch, true);
+      scratch = cwd;
+      return runtime;
+    },
+    send(frame) {
+      assert.ok(['collab.claim', 'collab.finish'].includes(frame.action));
+      if (frame.action === 'collab.finish') finished = frame.payload;
+      queueMicrotask(() => {
+        worker.accept({ type: 'relay.response', requestId: frame.requestId, ok: true,
+          data: frame.action === 'collab.claim' ? { assignment: job } : {} });
+        if (finished) worker.close();
+      });
+      return true;
+    },
+  });
+  await worker.run();
+  assert.equal(decision, false);
+  assert.equal(finished?.result, 'Discussed');
+  assert.equal(runtime.inputs[0].cwd, scratch);
+  await assert.rejects(readdir(scratch), { code: 'ENOENT' });
+  assert.deepEqual(await readdir(dir), []);
 });

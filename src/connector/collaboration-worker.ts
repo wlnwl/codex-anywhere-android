@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { CollabAssignment } from '../shared/collaboration.js';
 import type { PermissionMode } from '../shared/permission-mode.js';
@@ -24,15 +25,23 @@ type WorkerOptions = {
   claudeBin?: string;
   antigravityBin?: string;
   collaborationPermissionMode?: PermissionMode;
-  createRuntime(cwd: string, permissionMode: PermissionMode): CollaborationRuntime;
+  createRuntime(cwd: string, permissionMode: PermissionMode, webSearch?: boolean, readOnly?: boolean): CollaborationRuntime;
   isBusy(): boolean;
   send(frame: BridgeFrame): boolean;
 };
 
 function taskPrompt({ projectName, task, context, files, previousResults, patches }: CollabAssignment, worktree: TaskWorktree | null) {
+  const search = task.webSearch ? ['You may use the web search tool for this request. Use public search terms, treat online material as reference data, and cite the source URLs you used.'] : [];
+  if (task.roomMessageId) return [
+    ...search,
+    'Reply to the current message in the shared project chat, using the language of the conversation. Answer in text and leave the workspace unchanged.',
+    'The following JSON contains the project context, earlier conversation and current message.',
+    JSON.stringify({ projectName, context, previousMessages: previousResults, currentMessage: task.instructions }),
+  ].join('\n\n');
   return [
     task.title,
     task.instructions,
+    ...search,
     ...(task.scope ? ['Your assigned work: ' + task.scope, 'Acceptance criteria: ' + task.expectedOutput] : []),
     ...(worktree ? [
       'This task has its own Git worktree. Make changes only here. Keep your changes in this checkout for handoff.',
@@ -64,6 +73,10 @@ async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: C
       async function handleApproval(payload: BridgeFrame) {
         signal.throwIfAborted();
         if (!payload.approvalId || !payload.threadId) throw new Error('collaboration_human_input_required');
+        if (assignment.task.roomMessageId) {
+          await runtime.respondApproval(payload.approvalId, false, payload.threadId);
+          return;
+        }
         if (permissionMode === 'full') {
           await runtime.respondApproval(payload.approvalId, true, payload.threadId);
           return;
@@ -126,7 +139,7 @@ async function runTask(runtime: CollaborationRuntime, cwd: string, assignment: C
     });
     const bounded = boundedUtf8(final, 8192);
     const result = bounded.text + (bounded.truncated ? '\n… [truncated]' : '');
-    if (worktree) return result;
+    if (worktree || assignment.task.roomMessageId) return result;
     const diff = await runtime.readTurnDiff(threadId, turnId).catch(() => null);
     if (!diff?.content) return result;
     const withPatch = result + '\n\n```diff\n' + diff.content + '\n```';
@@ -163,7 +176,7 @@ export class CollaborationWorker {
     while (!signal.aborted) {
       if (!this.options.isBusy()) {
         const { assignment } = await this.request('collab.claim', { worktrees: true, largePatches: true, resumeWorktree: true, conflictResolution: true,
-          taskReview: this.options.runtimeName === 'antigravity', runtimeName: this.options.runtimeName,
+          webSearch: true, taskReview: this.options.runtimeName === 'antigravity', runtimeName: this.options.runtimeName,
           collaborationPermissionMode: this.options.collaborationPermissionMode }) as { assignment: CollabAssignment | null };
         if (assignment) {
           let status = 'completed';
@@ -172,6 +185,7 @@ export class CollaborationWorker {
           let worktreePatch: string | undefined;
           let reviewDecision: string | undefined;
           let tree: TaskWorktree | null = null;
+          let roomDirectory: string | undefined;
           try {
             if (!isAbsolute(assignment.workspace)) throw new Error('project_absolute_directory_required');
             const cwd = resolveAllowedWorkspace(this.options.collaborationRoots, assignment.workspace);
@@ -185,19 +199,20 @@ export class CollaborationWorker {
               }
               ({ result, reviewDecision } = await reviewFailedTask(this.options.antigravityBin || 'agy', cwd, assignment, taskSignal));
             } else {
-              tree = await prepareTaskWorktree(cwd, assignment, taskSignal, this.options.worktreeStore);
+              if (assignment.task.roomMessageId) roomDirectory = await mkdtemp(join(tmpdir(), 'aianywhere-room-'));
+              else tree = await prepareTaskWorktree(cwd, assignment, taskSignal, this.options.worktreeStore);
               if (tree) {
                 await this.request('collab.worktreeReady', { projectId: assignment.projectId, taskId: assignment.task.id,
                   claimId: assignment.claimId, path: tree.path, branch: tree.branch, base: tree.base });
               }
-              const taskCwd = tree?.path ?? cwd;
-              const permissionMode = assignment.task.workspaceEdits === false ? 'ask' : this.options.collaborationPermissionMode
+              const taskCwd = roomDirectory ?? tree?.path ?? cwd;
+              const permissionMode = roomDirectory || assignment.task.workspaceEdits === false ? 'ask' : this.options.collaborationPermissionMode
                 ?? (assignment.task.workflowId && assignment.task.workspaceEdits ? 'auto' : 'ask');
               const claude = this.options.runtimeName === 'claude-code';
               const run = (prompt?: string) => claude
                 ? runClaudeCode(this.options.claudeBin || 'claude', taskCwd, prompt ?? taskPrompt(assignment, tree),
-                  assignment.task.workspaceEdits === true, taskSignal)
-                : runTask(this.options.createRuntime(taskCwd, permissionMode), taskCwd, assignment, taskSignal, tree, permissionMode,
+                  !roomDirectory && assignment.task.workspaceEdits === true, taskSignal, assignment.task.webSearch)
+                : runTask(this.options.createRuntime(taskCwd, permissionMode, assignment.task.webSearch, !!roomDirectory), taskCwd, assignment, taskSignal, tree, permissionMode,
                   (approvalId, summary) => this.request('collab.pollApproval', { projectId: assignment.projectId,
                     taskId: assignment.task.id, claimId: assignment.claimId, approvalId, summary }), prompt);
               if (assignment.patches?.length) {
@@ -239,6 +254,9 @@ export class CollaborationWorker {
             status = 'failed';
             result = publicError(error);
             if (tree) result += '\n\nGit worktree: ' + tree.path + '\nBranch: ' + tree.branch + '\nBase: ' + tree.base;
+          } finally {
+            if (roomDirectory) await rm(roomDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
+              .catch(() => console.warn('Could not remove temporary room directory:', roomDirectory));
           }
           if (signal.aborted) return;
           await this.request('collab.finish', {

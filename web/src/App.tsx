@@ -207,7 +207,7 @@ function storeSessionAttention(environmentId: string, value: SessionAttentionSta
 }
 
 
-export default function App({ initialPairingInput = null }: { initialPairingInput?: string | null } = {}) {
+export default function App({ initialPairingInput = null, workspacePage = false }: { initialPairingInput?: string | null; workspacePage?: boolean } = {}) {
   const [pairingCredential, setPairingCredential] = useState<BrowserPairingCredential | null>(null);
   const [pairingInput, setPairingInput] = useState(initialPairingInput || '');
   const [pairingError, setPairingError] = useState('');
@@ -314,7 +314,10 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
   const [accountEnvironmentId, setAccountEnvironmentId] = useState<string | null>(null);
   const [dotEnvironmentId, setDotEnvironmentId] = useState<string | null>(null);
   const [dotOpen, setDotOpen] = useState(false);
-  const [collaborationView, setCollaborationView] = useState<'board' | 'local' | 'api' | null>(null);
+  const [collaborationView, setCollaborationView] = useState<'board' | 'local' | 'api'>(() => {
+    const tab = workspacePage && new URLSearchParams(window.location.search).get('view');
+    return tab === 'local' || tab === 'api' ? tab : 'board';
+  });
   const [supportsCollaboration, setSupportsCollaboration] = useState(false);
   const [teamAuth, setTeamAuth] = useState<BridgeMessage['teamAuth']>();
   const teamAuthRef = useRef<BridgeMessage['teamAuth']>(undefined);
@@ -773,6 +776,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         storeKnownEnvironmentIds(next);
         return next;
       });
+      if (workspacePage) { finishInitialBootstrap(); return; }
       const routeDeviceId = environmentIdRef.current;
       const connected = devices.includes(routeDeviceId);
       if (connected) {
@@ -810,6 +814,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         storeKnownEnvironmentIds(next);
         return next;
       });
+      if (workspacePage) { finishInitialBootstrap(); return; }
       const routeDeviceId = environmentIdRef.current;
       const connected = devices.includes(routeDeviceId);
       if (!connected) {
@@ -1018,7 +1023,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     }
   }, [
     addTimelineNotice, appendStream, beginSecureChannel, finishAssistant, finishInitialBootstrap,
-    refreshSessions, resetExecution, updateExecution, updateSessionAttention,
+    refreshSessions, resetExecution, updateExecution, updateSessionAttention, workspacePage,
   ]);
 
   useEffect(() => { messageHandlerRef.current = handleBridgeMessage; }, [handleBridgeMessage]);
@@ -1710,8 +1715,6 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     setNewSessionDialogOpen(true);
   }, [connectorStatus?.allowedRoots, newSessionCwd]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
-  const openCollaboration = useCallback(() => { setDrawerOpen(false); setCollaborationView('board'); }, []);
-  const openAgentConnections = useCallback(() => { setDrawerOpen(false); setCollaborationView('local'); }, []);
   const requestCollaboration = useCallback(<T,>(action: string, payload: Record<string, unknown>) =>
     relayRequestsRef.current!.request<T>(action, payload, { timeoutMs: 30_000 }), []);
 
@@ -2408,7 +2411,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
 
   useSidePanelSession({ environmentId: authenticated ? environmentId : '', threadId: authenticated ? threadId : null,
     title: authenticated ? String(sessions.find((session) => session.id === threadId)?.title || '').slice(0, 160) : '',
-    online: authenticated && online }, authenticated);
+    online: authenticated && online }, authenticated && !workspacePage);
 
   if (!pairingDialogOpen && (initialBootstrapPending || (!authenticated && !teamAuth && !relayUsesPairing))) {
     return <StartupScreen status={statusText} />;
@@ -2455,6 +2458,25 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
     );
   }
 
+  if (workspacePage) {
+    if (!supportsCollaboration) return <main className="login-shell"><section className="login-card">
+      <h1>{t('当前中继未启用协作工作台', 'Team workspace is unavailable on this relay')}</h1>
+      <a href="/">{t('返回直聊', 'Back to chats')}</a>
+    </section></main>;
+    return <Suspense fallback={<StartupScreen status={t('正在打开协作工作台…', 'Opening team workspace…')} />}>
+      <CollaborationBoard request={requestCollaboration} revision={collaborationRevision} relayOnline={relayOnline}
+        view={collaborationView} setView={view => {
+          const url = new URL(window.location.href);
+          if (view === 'board') url.searchParams.delete('view');
+          else url.searchParams.set('view', view);
+          window.history.replaceState(window.history.state, '', url);
+          setCollaborationView(view);
+        }} isOwner={teamAuth?.account?.role === 'owner'}
+        deviceIds={environmentIds} onlineIds={onlineEnvironmentIds} labels={environmentLabels}
+        onClose={() => window.location.assign('/')} />
+    </Suspense>;
+  }
+
   return (
     <main className="app-shell">
       {drawerOpen && <button className="drawer-backdrop" aria-label={t('关闭会话列表', 'Close session list')} onClick={closeDrawer} />}
@@ -2475,8 +2497,7 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
         onSearchChange={setSessionSearch}
         onEnvironmentChange={selectEnvironment}
         onNewSession={beginNewSession}
-        onOpenCollaboration={supportsCollaboration ? openCollaboration : undefined}
-        onOpenAgentConnections={supportsCollaboration ? openAgentConnections : undefined}
+        supportsCollaboration={supportsCollaboration}
         onOpenTeam={teamAuth?.account ? () => { setTeamSettingsOpen(true); setDrawerOpen(false); } : undefined}
         onClose={closeDrawer}
         onSelect={selectSession}
@@ -2487,12 +2508,6 @@ export default function App({ initialPairingInput = null }: { initialPairingInpu
           currentDevice={loadOrCreateBrowserDeviceIdentity().id} onClose={() => setTeamSettingsOpen(false)} />
       </Suspense>}
 
-      {supportsCollaboration && collaborationView && <Suspense fallback={null}>
-        <CollaborationBoard request={requestCollaboration} revision={collaborationRevision} relayOnline={relayOnline}
-          view={collaborationView} setView={setCollaborationView} isOwner={teamAuth?.account?.role === 'owner'}
-          deviceIds={environmentIds} onlineIds={onlineEnvironmentIds} labels={environmentLabels}
-          onClose={() => setCollaborationView(null)} />
-      </Suspense>}
       {accountEnvironmentId === environmentId && (
         <Suspense fallback={null}>
           <AccountDialog deviceLabel={environmentDisplayName(environmentId, environmentLabels)}

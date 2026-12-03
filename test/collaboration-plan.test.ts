@@ -77,6 +77,9 @@ test('detached native patches survive restart, skip older workers, verify their 
   const claim = (largePatches: boolean) => board.claim('node', key(), true, { largePatches }).assignment;
   const first = claim(true)!;
   const payload = { projectId, taskId: first.task.id, claimId: first.claimId };
+  assert.throws(() => board.taskPatch(projectId, first.task.id), /patch_unpublished/);
+  const other = edit('createProject', { name: 'Other' }).project;
+  assert.throws(() => board.taskPatch(other.id, first.task.id), /task_not_found/);
   const base = 'f'.repeat(40);
   board.recordWorktree('node', key(), { ...payload, path: '/repo/tree', branch: 'feature', base });
   const worktreePatch = 'diff --git a/a b/a\n+' + 'abcdef'.repeat(10000) + '\n';
@@ -94,11 +97,13 @@ test('detached native patches survive restart, skip older workers, verify their 
   assert.equal(independent.task.title, 'Independent');
   board.finish('node', key(), { projectId, taskId: independent.task.id, claimId: independent.claimId, status: 'completed', result: 'Done' });
   assert.equal(claim(false), null);
+  assert.deepEqual(board.taskPatch(projectId, first.task.id), { content: worktreePatch });
   const next = claim(true)!;
   assert.deepEqual(next.patches, [{ taskId: first.task.id, base, content: worktreePatch }]);
   assert.equal(next.previousResults.some(item => item.includes(worktreePatch)), false);
   board.finish('node', key(), { projectId, taskId: next.task.id, claimId: next.claimId, status: 'completed', result: 'Verified' });
   writeFileSync(saved, 'unexpected modification');
+  assert.throws(() => board.taskPatch(projectId, first.task.id), /saved_patch_unavailable/);
   assert.equal(claim(true), null);
   assert.ok(board.list().projects[0].tasks.some(task => task.result === 'collab_saved_patch_unavailable' && task.status === 'failed'));
   board.deleteProject(projectId);

@@ -4,6 +4,7 @@ import { parseCollaborationPlan } from '../../src/shared/collaboration-plan';
 import type { AgentMentionTarget } from '../../src/shared/agent-mentions';
 import { CollaborationFiles } from './collaboration-files';
 import { t } from './i18n';
+import { TaskMap } from './task-map';
 
 type Props = {
   project: CollabProject;
@@ -12,7 +13,7 @@ type Props = {
   commit(action: string, payload: Record<string, unknown>): Promise<CollabProject | undefined>;
   request<T>(action: string, payload: Record<string, unknown>): Promise<T>;
   revision: number;
-  agents?: readonly AgentMentionTarget[];
+  agents?: readonly (AgentMentionTarget & { webSearch?: boolean })[];
 };
 
 export function CollaborationPermissions({ disabled }: { disabled: boolean }) {
@@ -21,6 +22,11 @@ export function CollaborationPermissions({ disabled }: { disabled: boolean }) {
     <option value="edit">{t('允许自动编辑', 'Allow automatic edits')}</option>
     <option value="ask">{t('请求批准', 'Ask for approval')}</option>
   </select></label>;
+}
+
+export function CollaborationWebSearch({ disabled }: { disabled: boolean }) {
+  return <label className="collab-check"><input type="checkbox" name="webSearch" disabled={disabled} />
+    {t('允许联网搜索', 'Allow web search')}</label>;
 }
 
 export function selectedWorkspaceEdits(data: FormData) {
@@ -49,6 +55,7 @@ function previewPlan(text: string, agents: readonly AgentMentionTarget[]) {
 export function CollaborationPlanForm({ project, name, busy, commit, request, revision, agents = [] }: Props) {
   const [planText, setPlanText] = useState('');
   const [targets, setTargets] = useState<Record<string, string>>({});
+  const [integrator, setIntegrator] = useState('');
   const [integrate, setIntegrate] = useState(true);
   const [fileIds, setFileIds] = useState<string[]>([]);
   const lastSubmission = useRef({ signature: '', id: '' });
@@ -63,6 +70,10 @@ export function CollaborationPlanForm({ project, name, busy, commit, request, re
   const staleTarget = stepTargets.some(id => id && !workers.some(member => member.deviceId === id));
   const withIntegration = integrate && steps.length > 1;
 
+  const supportsSearch = (id: string | null) => id ? agents.some(agent => agent.id === id && agent.webSearch)
+    : native.some(member => agents.some(agent => agent.id === member.deviceId && agent.webSearch));
+  const canSearch = stepTargets.every(supportsSearch) && (!withIntegration || supportsSearch(integrator || null));
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || error || !steps.length || staleTarget) return;
@@ -71,14 +82,14 @@ export function CollaborationPlanForm({ project, name, busy, commit, request, re
     const payload = {
       projectId: project.id, title: String(data.get('title') || '').trim(), instructions: String(data.get('instructions') || '').trim(),
       planText: planText.trim(), stepTargets, expectedOutput: String(data.get('expectedOutput') || '').trim(),
-      fileIds, worktreeMode: String(data.get('worktreeMode')), workspaceEdits: selectedWorkspaceEdits(data),
+      fileIds, ...(data.get('webSearch') === 'on' && { webSearch: true }), worktreeMode: String(data.get('worktreeMode')), workspaceEdits: selectedWorkspaceEdits(data),
       integrate: withIntegration, targetDeviceId: withIntegration ? String(data.get('integrator') || '') : null,
     };
     const signature = JSON.stringify(payload);
     if (signature !== lastSubmission.current.signature) lastSubmission.current = { signature, id: crypto.randomUUID() };
     const projectWithPlan = await commit('collab.addPlan', { ...payload, workflowId: lastSubmission.current.id });
     if (projectWithPlan) {
-      form.reset(); setPlanText(''); setTargets({}); setIntegrate(true); setFileIds([]);
+      form.reset(); setPlanText(''); setTargets({}); setIntegrate(true); setIntegrator(''); setFileIds([]);
       lastSubmission.current.signature = '';
     }
   }
@@ -90,6 +101,8 @@ export function CollaborationPlanForm({ project, name, busy, commit, request, re
       placeholder={t('1. 修改 src/login.ts\n2. 更新 docs/login.md\n3. 验证登录 [依赖: 1, 2]', '1. Update src/login.ts\n2. Edit docs/login.md\n3. Verify sign-in [after: 1, 2]')} /></label>
     <p className="collab-help">{t('每行一步，可在行首用 #Agent 或 #[通道名称] 指派节点。提交前检查根据文件、先后顺序和验收步骤识别的依赖。', 'Enter one step per line. Start with #agent or #[channel name] to assign a worker, then review the inferred dependencies.')}</p>
     {error && <p role="alert" className="collab-error">{error}</p>}
+    <TaskMap nodes={steps.map((step, index) => ({ id: String(step.number), title: step.scope,
+      owner: stepTargets[index] ? name(stepTargets[index]!) : t('自动分配', 'Auto-assign'), after: step.after.map(String) }))} />
     {steps.length > 0 && <ol className="collab-fields">{steps.map((step, index) => {
       const key = keys[index];
       const target = stepTargets[index];
@@ -114,9 +127,11 @@ export function CollaborationPlanForm({ project, name, busy, commit, request, re
       <option value="off">{t('使用项目原工作目录', 'Use the original project directory')}</option>
     </select></label>
     <CollaborationPermissions disabled={busy} />
+    <CollaborationWebSearch disabled={busy || !canSearch} />
+    {!canSearch && <p className="collab-help">{t('联网搜索需要每个执行节点都支持搜索。', 'Web search requires a search-capable worker for every step.')}</p>}
     {steps.length > 1 && <label className="collab-check"><input type="checkbox" checked={integrate} disabled={busy}
       onChange={event => setIntegrate(event.target.checked)} />{t('全部步骤完成后集成并验证结果', 'Integrate and verify after all steps finish')}</label>}
-    {withIntegration && <label>{t('集成 Agent', 'Integration agent')}<select name="integrator" disabled={busy}>
+    {withIntegration && <label>{t('集成 Agent', 'Integration agent')}<select name="integrator" value={integrator} onChange={event => setIntegrator(event.target.value)} disabled={busy}>
       <option value="">{t('自动 · 空闲本地节点', 'Auto · idle native worker')}</option>
       {native.map(member => <option value={member.deviceId} key={member.deviceId}>{name(member.deviceId)}</option>)}
     </select></label>}

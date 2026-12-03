@@ -67,6 +67,9 @@ test('local Claude collaboration signs on as its own runtime, submits the prompt
   const readOnly=JSON.parse(await runClaudeCode(bin,cwd,'Inspect',false,live));
   assert.equal(readOnly.flags[readOnly.flags.indexOf('--tools')+1],'Read,Glob,Grep');
   assert.ok(!readOnly.flags.includes('--allowedTools'));
+  const search = JSON.parse(await runClaudeCode(bin, cwd, 'Look up public references', false, live, true));
+  assert.equal(search.flags[search.flags.indexOf('--tools') + 1], 'Read,Glob,Grep,WebSearch');
+  assert.equal(search.flags[search.flags.indexOf('--allowedTools') + 1], 'WebSearch');
 });
 
 test('a rejected or interrupted CLI turn fails without returning raw diagnostics', async t => {

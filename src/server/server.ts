@@ -118,7 +118,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const deviceActivity = new DeviceActivity(deviceActivityPath(deviceRegistry.filePath), () => deviceRegistry.listApproved(), options.clock);
   let activityTimer: ReturnType<typeof setInterval> | undefined;
   const connectors = new Map<string, AliveWebSocket>();
-  const workerSettings = new WeakMap<AliveWebSocket, { runtime: string; collaborationPermissionMode?: string }>();
+  const workerSettings = new WeakMap<AliveWebSocket, { runtime: string; collaborationPermissionMode?: string; webSearch: boolean }>();
   const clients = new Map<string, AliveWebSocket>();
   const socketMeta = new WeakMap<AliveWebSocket, SocketMeta>();
   const activeClaim = new WeakMap<AliveWebSocket, string>();
@@ -128,13 +128,17 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       const id = device.routeDeviceId;
       const socket = connectors.get(id);
       const settings = socket && workerSettings.get(socket);
-      return [{ id, name: device.label || id, aliases: settings ? [settings.runtime] : [], runtime: settings?.runtime ?? '',
+      return [{ id, name: device.label || id, aliases: settings ? [settings.runtime] : [], runtime: settings?.runtime ?? '', webSearch: settings?.webSearch === true,
         ...(settings?.collaborationPermissionMode ? { collaborationPermissionMode: settings.collaborationPermissionMode } : {}) }];
     });
     const remote = (channels?.list() ?? []).filter(c => c.enabled).map(c => ({
-      id: c.id, name: c.name, runtime: c.provider, aliases: agentProviders[c.provider].aliases,
+      id: c.id, name: c.name, runtime: c.provider, webSearch: c.webSearch === true, aliases: agentProviders[c.provider].aliases,
     }));
     return [...native, ...remote];
+  }
+  function approvedIdentityForRoute(route: string) {
+    return route.startsWith('api:') ? channels?.get(route)?.id :
+      deviceRegistry.listApproved().find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id;
   }
   function clientAuthorized(socket: AliveWebSocket) {
     const meta = socketMeta.get(socket);
@@ -334,14 +338,14 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                 const mode = ['ask','auto','full'].includes(payload.collaborationPermissionMode) ? payload.collaborationPermissionMode : undefined;
                 const previous = workerSettings.get(socket);
                 if (['codex', 'antigravity', 'claude-code'].includes(payload.runtimeName) &&
-                    (previous?.runtime !== payload.runtimeName || previous?.collaborationPermissionMode !== mode)) {
-                  workerSettings.set(socket, { runtime: payload.runtimeName, collaborationPermissionMode: mode });
+                    (previous?.runtime !== payload.runtimeName || previous?.collaborationPermissionMode !== mode || previous?.webSearch !== (payload.webSearch === true))) {
+                  workerSettings.set(socket, { runtime: payload.runtimeName, collaborationPermissionMode: mode, webSearch: payload.webSearch === true });
                   changed = true;
                 }
                 const result = board.claim(meta.deviceId, meta.device.id, payload.worktrees === true, {
                   taskReview: payload.runtimeName === 'antigravity' && payload.taskReview === true,
                   largePatches: payload.largePatches === true, resumeWorktree: payload.resumeWorktree === true,
-                  conflictResolution: payload.conflictResolution === true,
+                  conflictResolution: payload.conflictResolution === true, webSearch: payload.webSearch === true,
                 });
                 if (result.assignment) activeClaim.set(socket, result.assignment.claimId);
                 if (result.assignment || result.changed) changed = true;
@@ -401,6 +405,13 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                 try { data = await channels.test(id, AbortSignal.timeout(45_000)); }
                 finally { testingChannels.delete(id); }
               } else throw new Error('unsupported_relay_action');
+            } else if (action === 'collab.taskPatch') {
+              data = board.taskPatch(payload.projectId, payload.taskId);
+            } else if (action === 'collab.room.send') {
+              const author = meta.account ? { id: meta.account.accountId, name: meta.account.username } :
+                { id: meta.device.id, name: deviceRegistry.listApproved().find(device => device.role === 'client' && device.id === meta.device.id)?.label || 'Web browser' };
+              data = board.sendRoomMessage(payload, author, agentCatalog(), approvedIdentityForRoute);
+              changed = true;
             } else if (action === 'collab.deleteProject') {
               const projectId = board.deleteProject(payload.projectId);
               // Once the board is committed, a failed file cleanup is safe to retry.
@@ -416,10 +427,8 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               if (action === 'collab.configureMember' && String(payload.deviceId).startsWith('api:') && meta.account?.role !== 'owner') {
                 throw new Error('account_forbidden');
               }
-              data = board.edit(action, payload, route => route.startsWith('api:')
-                ? channels?.get(route)?.id
-                : deviceRegistry.listApproved().find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id,
-                action === 'collab.addPlan' || action === 'collab.configureReview' ? agentCatalog() : []);
+              data = board.edit(action, payload, approvedIdentityForRoute,
+                action === 'collab.addPlan' || action === 'collab.configureReview' || payload.webSearch === true ? agentCatalog() : []);
               changed = true;
             } else throw new Error('unsupported_relay_action');
             safeSend(socket, { type: 'relay.response', requestId, ok: true, data });

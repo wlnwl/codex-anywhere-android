@@ -29,8 +29,7 @@ type SessionSidebarProps = {
   onSearchChange: (search: string) => void;
   onEnvironmentChange: (environmentId: string) => void;
   onNewSession: () => void;
-  onOpenCollaboration?: () => void;
-  onOpenAgentConnections?: () => void;
+  supportsCollaboration?: boolean;
   onOpenTeam?: () => void;
   onClose: () => void;
   onSelect: (session: Session) => void;
@@ -57,8 +56,7 @@ export const SessionSidebar = memo(function SessionSidebar({
   onSearchChange,
   onEnvironmentChange,
   onNewSession,
-  onOpenCollaboration,
-  onOpenAgentConnections,
+  supportsCollaboration,
   onOpenTeam,
   onClose,
   onSelect,
@@ -103,18 +101,18 @@ export const SessionSidebar = memo(function SessionSidebar({
         </svg>
         {t('团队账号与设备', 'Team account and devices')}
       </button>}
-      {onOpenCollaboration && <button type="button" className="sidebar-collab" aria-haspopup="dialog" onClick={onOpenCollaboration}>
+      {supportsCollaboration && <a className="sidebar-collab" href="/workspace" target="_blank" rel="noopener">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
           <rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /><path d="M7 10v6a2 2 0 0 0 2 2h5M10 6h6a2 2 0 0 1 2 2v6" />
         </svg>
         {t('协作工作台', 'Team workspace')}
-      </button>}
+      </a>}
       <EnvironmentSwitcher value={environmentId} environmentIds={environmentIds}
         labels={environmentLabels} onRename={onEnvironmentRename}
         onlineEnvironmentIds={onlineEnvironmentIds} onChange={onEnvironmentChange} />
-      {onOpenAgentConnections && <button type="button" className="sidebar-connect-agent" aria-haspopup="dialog" onClick={onOpenAgentConnections}>
+      {supportsCollaboration && <a className="sidebar-connect-agent" href="/workspace?view=local" target="_blank" rel="noopener">
         <SidebarIcon name="plus" />{t('连接其他 Agent', 'Connect another agent')}
-      </button>}
+      </a>}
       {searchOpen && (
         <label className="compact-search session-search-panel">
           <span className="compact-search-icon"><SidebarIcon name="search" /></span>

@@ -114,6 +114,24 @@ test('owner-managed API workers run selected jobs and dependent plan steps throu
   assert.equal(reviewInput.scope, 'Review the notes');
   assert.match(reviewInput.previousResults.join('\n'), /handoff-4/);
   assert.doesNotMatch(providerRequests[4].prompt, /Local-only private task|fixture-credential-only|handoff-2/);
+  const post = { projectId, messageId: '10b6c76e-a74c-4f42-8902-defbd1100f03', text: 'Discuss deployment.', targetDeviceIds: [a.id],
+    authorName: 'Forged owner', authorId: 'forged' };
+  const sent = await rpc(member, 'collab.room.send', post);
+  assert.equal(sent.ok, true);
+  const message = sent.data.project.roomMessages[0];
+  assert.equal(message.authorName, 'member');
+  assert.notEqual(message.authorId, 'forged');
+  const reply = sent.data.project.tasks.at(-1);
+  assert.equal(reply.roomMessageId, message.id);
+  await waitForTask(reply.id);
+  assert.equal((await rpc(member, 'collab.room.send', post)).ok, true);
+  const room = (await rpc(owner, 'collab.list')).data.projects[0];
+  assert.equal(room.roomMessages.length, 1);
+  assert.equal(room.tasks.filter((task: {roomMessageId?: string}) => task.roomMessageId === message.id).length, 1);
+  assert.equal(room.tasks.at(-1).result, 'handoff-6');
+  assert.equal(providerRequests.length, 6);
+  assert.match(providerRequests.at(-1)!.prompt, /Discuss deployment/);
+  assert.doesNotMatch(providerRequests.at(-1)!.prompt, /handoff-5|private task/);
 });
 const nextJson = (socket) => once(socket, 'message').then(([data]) => JSON.parse(data.toString()));
 

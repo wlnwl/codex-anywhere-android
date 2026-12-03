@@ -69,8 +69,8 @@ test('each provider uses its official authenticated endpoint and sends only sele
       calls++;
       assert.equal(String(url), endpoint[provider]);
       const headers = new Headers(init?.headers);
-      assert.equal(headers.get('authorization'), 'Bearer ' + secret);
-      assert.equal(headers.get('anthropic-version'), provider === 'anthropic' ? '2026-10-21' : null);
+      assert.equal(headers.get(provider === 'anthropic' ? 'x-api-key' : 'authorization'), provider === 'anthropic' ? secret : 'Bearer ' + secret);
+      assert.equal(headers.get('anthropic-version'), provider === 'anthropic' ? '2023-06-01' : null);
       assert.equal(init?.redirect, 'manual');
       assert.equal(init?.method, 'POST');
       const body = JSON.parse(String(init?.body));
@@ -119,4 +119,34 @@ test('incomplete answers and oversized or erroneous provider responses never com
   const { id } = store.save(input);
   await assert.rejects(store.run(id, assignment), {message:'agent_api_unavailable'});
   await assert.rejects(store.run(id, assignment, AbortSignal.abort()), {message:'agent_api_cancelled'});
+});
+
+
+test('project search uses the real provider tool and preserves returned citation URLs for the room', async () => {
+  const source = 'https://example.org/docs';
+  for (const provider of ['anthropic', 'openai-compatible'] as const) {
+    let requestSeen = false;
+    const channels = new AgentChannels(null, { fetch: async (url, init) => {
+      requestSeen = true;
+      const body = JSON.parse(String(init?.body));
+      assert.match(String(url), provider === 'anthropic' ? /api\.anthropic\.com\/v1\/messages$/ : /api\.openai\.com\/v1\/responses$/);
+      assert.match(provider === 'anthropic' ? body.system[0].text : body.instructions, /shared project chat/);
+      assert.equal(body.tools[0].type, provider === 'anthropic' ? 'web_search_20250305' : 'web_search');
+      return Response.json(provider === 'anthropic'
+        ? { content: [{ type: 'text', text: 'References', citations: [{ url: source }, { url: 'javascript:example' }] }], stop_reason: 'end_turn' }
+        : { status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'References',
+          annotations: [{ type: 'url_citation', url: source }] }] }] });
+    } });
+    const channel = channels.save({ ...input, provider });
+    assert.equal(channel.webSearch, true);
+    assert.equal(await channels.run(channel.id, { ...assignment, task: { ...assignment.task, webSearch: true, roomMessageId: 'room' } }),
+      'References\n\n<' + source + '>');
+    assert.equal(requestSeen, true);
+  }
+  const store = new AgentChannels(null, { allowedOrigins: ['https://example.org'], fetch: () => { throw Error('unexpected network call'); } });
+  for (const [provider, baseUrl] of [['amd', undefined], ['openai-compatible', 'https://example.org/v1'], ['longcat', undefined]]) {
+    const channel = store.save({ ...input, provider, baseUrl });
+    assert.equal(!!channel.webSearch, false);
+    await assert.rejects(store.run(channel.id, { ...assignment, task: { ...assignment.task, webSearch: true } }), /collab_web_search_unavailable/);
+  }
 });

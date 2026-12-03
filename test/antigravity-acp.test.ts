@@ -253,6 +253,32 @@ test('an ACP full-access chat selects one-time approval without a phone prompt o
   } finally { await runtime.close(); }
 });
 
+test('collaboration web search grants a single native lookup while other AGY tools still require approval', { timeout: 4000 }, async () => {
+  const decisions: string[] = [];
+  const harness = createMockAcpHarness({ onPrompt: async ({ params, sendServerRequest }) => {
+    for (const name of ['search_web', 'run_command']) {
+      const response = await sendServerRequest(name, 'session/request_permission', {
+        sessionId: params.sessionId, toolCall: { name }, options: [
+          { kind: 'allow_once', optionId: 'once' }, { kind: 'reject_once', optionId: 'deny' },
+        ],
+      });
+      decisions.push(response.result.outcome.optionId);
+    }
+    return { stopReason: 'end_turn' };
+  } });
+  const runtime = new AntigravityAcpServer({ ...harness, webSearch: true });
+  try {
+    const done = new Promise<void>(resolve => runtime.on('turn-event', ({ event, payload }) => {
+      if (event === 'approval.requested') void runtime.respondApproval(payload.approvalId, false, payload.threadId);
+      if (event === 'turn.ended') resolve();
+    }));
+    await runtime.startTurn({ cwd: process.cwd(), text: 'Check a web reference', permissionMode: 'ask' });
+    await done;
+    assert.deepEqual(decisions, ['once', 'deny']);
+    assert.ok(!harness.launches[0].includes('--dangerously-skip-permissions'));
+  } finally { await runtime.close(); }
+});
+
 test('loadConnectorConfig supports BRIDGE_AGENT=antigravity with isolated defaults and rejects unknown agents', () => {
   const agyConfig = loadConnectorConfig(
     {

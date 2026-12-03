@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { t } from './i18n';
 import { takePairingInput } from './pairing-input';
 import { initializeAppearance } from './appearance';
 import './styles.scss';
@@ -12,9 +13,11 @@ let pairingStorage: Storage | undefined;
 try { pairingStorage = sessionStorage; } catch { /* blocked store */ }
 const initialPairingInput = takePairingInput(location, history, pairingStorage);
 
+const workspacePage = /^\/workspace\/?$/.test(location.pathname);
+if (workspacePage) document.title = 'AI Anywhere · ' + t('协作工作台', 'Team workspace');
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App initialPairingInput={initialPairingInput} />
+    <App initialPairingInput={initialPairingInput} workspacePage={workspacePage} />
   </StrictMode>,
 );
 

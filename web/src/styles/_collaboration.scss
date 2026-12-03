@@ -1,3 +1,4 @@
+@use 'collaboration-room';
 .collab-board {
   --workspace-border: var(--appearance-border, #303c51);
   --workspace-muted: var(--appearance-muted, #9caac0);
@@ -101,3 +102,21 @@
   .collab-section { padding: 12px; }
   .collab-board button { min-height: 40px; }
 }
+
+.task-map-scroll { max-width: 100%; overflow: auto; margin: 12px 0; padding: 8px; border: 1px solid var(--workspace-border);
+  border-radius: 10px; background: var(--workspace-field); color: var(--workspace-muted); }
+.task-map-canvas { position: relative; }
+.task-map-canvas svg { position: absolute; inset: 0; }
+.collab-board .task-map-node { position: absolute; display: grid; align-content: center; gap: 4px;
+  width: 164px; height: 56px; padding: 6px 10px; border: 1px solid var(--workspace-border);
+  border-inline-start: 3px solid var(--workspace-muted); border-radius: 7px; background: var(--workspace-surface);
+  color: var(--appearance-text); text-align: start; }
+.task-map-node strong, .task-map-node span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.task-map-node strong { font-size: 13px; }
+.task-map-node span { font-size: 11px; color: var(--workspace-muted); }
+.collab-board .task-map-node.running { border-inline-start-color: #638ee5; }
+.collab-board .task-map-node.failed { border-inline-start-color: #e77b7b; }
+.collab-board .task-map-node.completed { border-inline-start-color: #47b994; }
+
+.collab-patch { margin-block: 10px; }
+.collab-patch .code-preview { max-height: 58dvh; overflow: auto; margin-top: 8px; }

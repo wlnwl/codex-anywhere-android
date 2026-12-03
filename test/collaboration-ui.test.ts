@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CollabProject, CollabTask } from '../src/shared/collaboration.js';
 import { CollaborationTasks } from '../web/src/collaboration-tasks.js';
+import { TaskMap } from '../web/src/task-map.js';
 
 test('project review selector targets enabled native AGY members and persists the choice through the relay', async () => {
   // Vite loads component styles in production. Node only needs their module boundary for this DOM test.
@@ -18,11 +19,11 @@ test('project review selector targets enabled native AGY members and persists th
   const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true });
-  Object.assign(window.HTMLElement.prototype, { showModal() {}, close() {} });
   const root = createRoot(document.getElementById('root')!);
   const agents = ['local-agy', 'codex', 'paused', 'api:agy'].map(id => ({ id, name: id,
     runtime: id === 'codex' ? 'codex' : 'antigravity', aliases: [] }));
   let project: CollabProject = { id: 'p', name: 'Project', context: '', createdAt: 1, tasks: [],
+    roomMessages: [{ id: 'original-post', text: 'Please verify src/chat.ts', authorId: 'member', authorName: 'Mika', createdAt: 1, targetDeviceIds: [] }],
     members: agents.map(a => ({ deviceId: a.id, workspace: '/work', enabled: a.id !== 'paused' })) };
   const writes: unknown[] = [];
   const request = async <T,>(action: string, payload: Record<string, unknown>) => {
@@ -37,6 +38,18 @@ test('project review selector targets enabled native AGY members and persists th
   try {
     await act(async () => root.render(createElement(CollaborationBoard, { view: 'board', setView() {}, isOwner: false,
       request, revision: 0, relayOnline: true, onClose() {}, deviceIds: [], onlineIds: [], labels: {} })));
+    assert.ok(document.querySelector('main.workspace-page'));
+    assert.equal(document.querySelector('dialog'), null);
+    const press = async (text: string) => {
+      const button = [...document.querySelectorAll('button')].find(node => node.textContent === text);
+      assert.ok(button, text);
+      await act(async () => { button.click(); });
+    };
+    assert.match(document.querySelector('[role=log]')!.textContent!, /Mika.*Please verify src.chat.ts/);
+    await press('分配为任务');
+    assert.equal(document.querySelector<HTMLTextAreaElement>('textarea[name=instructions]')?.defaultValue, 'Please verify src/chat.ts');
+    assert.equal(writes.length, 0);
+    await press('项目设置');
     const label = [...document.querySelectorAll('label')].find(node => node.textContent?.includes('失败任务复查节点'));
     const select = label!.querySelector('select')!;
     assert.deepEqual([...select.querySelectorAll('option')].map(option => option.value), ['', 'local-agy']);
@@ -47,8 +60,6 @@ test('project review selector targets enabled native AGY members and persists th
     assert.deepEqual(writes, [{ projectId: 'p', reviewDeviceId: 'local-agy' }, { projectId: 'p', reviewDeviceId: null }]);
   } finally {
     await act(async () => root.unmount());
-    delete (window.HTMLElement.prototype as any).showModal;
-    delete (window.HTMLElement.prototype as any).close;
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
@@ -91,6 +102,30 @@ test('workflow groups show completion and the actual worktree on a task', () => 
   assert.match(document.querySelector('.collab-workflow summary')!.textContent!, /Feature.*1\/2/);
   assert.deepEqual([...document.querySelectorAll('.collab-worktree dd')].map(el => el.textContent),
     ['/trees/first', 'worker/first', 'a'.repeat(40)]);
+  const graph = document.querySelector('.task-map-canvas')!;
+  assert.equal(graph.querySelectorAll('path[marker-end]').length, 1);
+  assert.deepEqual([...graph.querySelectorAll('button')].map(node => node.querySelector('strong')?.textContent),
+    [task.scope, review.scope]);
+  const patchTask = { ...task, worktreePatchHash: '1'.repeat(64) };
+  const withPatch = renderToStaticMarkup(createElement(CollaborationTasks, {
+    tasks: [patchTask], name: id => id, busy: false, onRetry() {}, onDecision() {}, loadPatch: async () => '',
+  }));
+  assert.match(withPatch, /查看代码改动/);
+});
+
+test('the dependency graph puts a forward-referenced prerequisite before its dependants', () => {
+  const nodes = [
+    { id: 'review', title: 'Review', owner: 'agy', after: ['build', 'docs'] },
+    { id: 'build', title: 'Build', owner: 'codex', after: [] },
+    { id: 'docs', title: 'Docs', owner: 'claude', after: [] },
+  ];
+  const { document } = parseHTML(renderToStaticMarkup(createElement(TaskMap, { nodes })));
+  const boxes = [...document.querySelectorAll<HTMLElement>('.task-map-node')];
+  assert.ok(parseFloat(boxes[0].style.left) > parseFloat(boxes[1].style.left));
+  assert.equal(boxes[1].style.left, boxes[2].style.left);
+  assert.notEqual(boxes[1].style.top, boxes[2].style.top);
+  assert.equal(document.querySelectorAll('path[marker-end]').length, 2);
+  assert.match(boxes[0].textContent!, /Reviewagy/);
 });
 
 test('dependent task names the blocking worker and only a failed task can be requeued', () => {
