@@ -2,7 +2,11 @@
 set -euo pipefail
 umask 077
 test "$(id -u)" = 0
-user=aianywhere-botark-tunnel
+case "${BOTARK_TUNNEL_TARGET:-cloud}" in
+  cloud) user=aianywhere-botark-tunnel; bind_port=19473; target_port=19473 ;;
+  windows) user=aianywhere-win-hop; bind_port=19475; target_port=19474 ;;
+  *) echo 'BOTARK_TUNNEL_TARGET must be cloud or windows' >&2; exit 2 ;;
+esac
 etc=/etc/$user
 svc=$user.service
 
@@ -46,7 +50,7 @@ Match User $user
     KbdInteractiveAuthentication no
     AuthorizedKeysFile /var/lib/$user/.ssh/authorized_keys
     AllowTcpForwarding local
-    PermitOpen 127.0.0.1:19473
+    PermitOpen 127.0.0.1:$target_port
     PermitListen none
     AllowStreamLocalForwarding no
     AllowAgentForwarding no
@@ -66,12 +70,12 @@ EOF
     fi
     /usr/sbin/sshd -t
     effective=$(/usr/sbin/sshd -T -C "user=$user,host=localhost,addr=127.0.0.1")
-    for field in 'allowtcpforwarding local' 'permitopen 127.0.0.1:19473' 'permitlisten none' 'maxsessions 0' 'allowstreamlocalforwarding no' 'forcecommand /bin/false'; do
+    for field in 'allowtcpforwarding local' "permitopen 127.0.0.1:$target_port" 'permitlisten none' 'maxsessions 0' 'allowstreamlocalforwarding no' 'forcecommand /bin/false'; do
       grep -Fqx "$field" <<<"$effective"
     done
     systemctl reload ssh.service
     created_config=false
-    printf 'restrict,port-forwarding,permitopen="127.0.0.1:19473",command="/bin/false" %s %s %s\n' "$kind" "$key" "$user" >"$temp"
+    printf 'restrict,port-forwarding,permitopen="127.0.0.1:%s",command="/bin/false" %s %s %s\n' "$target_port" "$kind" "$key" "$user" >"$temp"
     authorized="/var/lib/$user/.ssh/authorized_keys"
     if [[ -e $authorized ]]; then cmp -s "$authorized" "$temp"; else install -m 0644 -o root -g root "$temp" "$authorized"; fi
     ;;
@@ -81,8 +85,8 @@ EOF
     [[ $host =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && $kind == ssh-ed25519 && $key =~ ^[A-Za-z0-9+/=]+$ && -z $rest ]]
     printf '%s %s %s\n' "$host" "$kind" "$key" | ssh-keygen -lf - >/dev/null
     test -s "$etc/id_ed25519"
-    if ! systemctl is-active --quiet "$svc" && [[ -n $(ss -H -ltn 'sport = :19473') ]]; then
-      echo 'Relay loopback port 19473 is already in use' >&2
+    if ! systemctl is-active --quiet "$svc" && [[ -n $(ss -H -ltn "sport = :$bind_port") ]]; then
+      echo "Relay loopback port $bind_port is already in use" >&2
       exit 1
     fi
     printf '%s %s %s\n' "$host" "$kind" "$key" > "$etc/known_hosts"
@@ -97,7 +101,7 @@ StartLimitIntervalSec=0
 [Service]
 User=$user
 Group=$user
-ExecStart=/usr/bin/ssh -F /dev/null -nNT -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$etc/known_hosts -o GlobalKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ConnectTimeout=15 -i $etc/id_ed25519 -L 127.0.0.1:19473:127.0.0.1:19473 $user@$host
+ExecStart=/usr/bin/ssh -F /dev/null -nNT -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$etc/known_hosts -o GlobalKnownHostsFile=/dev/null -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ConnectTimeout=15 -i $etc/id_ed25519 -L 127.0.0.1:$bind_port:127.0.0.1:$target_port $user@$host
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes

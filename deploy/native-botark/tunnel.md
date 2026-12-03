@@ -32,3 +32,20 @@ The relay listens on `127.0.0.1:19473` and forwards requests over SSH to `127.0.
    ```
 
 5. Once this succeeds, use the [native deployment procedure](README.md) to configure the relay. Set `BRIDGE_BOTARK_NATIVE_URL=http://127.0.0.1:19473` and `BRIDGE_BOTARK_NATIVE_TOKEN_FILE=/etc/aianywhere-botark-relay/token`. To take the tunnel offline, run `systemctl disable --now aianywhere-botark-tunnel.service` on the relay after switching its routing.
+
+## Route Windows through the BotArk host
+
+When the Windows tunnel terminates on the BotArk host at `127.0.0.1:19474`, use the same installer for the relay's second connection. Set `BOTARK_TUNNEL_TARGET=windows` for **all three invocations** in steps 1–3. Keep the generated public key for this installation in a separate file. This selects the dedicated `aianywhere-win-hop` accounts and `aianywhere-win-hop.service`. The service connects the relay's `127.0.0.1:19475` to the intermediate host's `127.0.0.1:19474`.
+
+On the relay, check the Windows endpoint using its existing Windows token. The intermediate host carries the SSH connection and needs only the public key for each SSH account.
+
+```sh
+systemctl is-enabled aianywhere-win-hop.service
+systemctl is-active aianywhere-win-hop.service
+ss -ltn 'sport = :19475'
+{ printf 'Authorization: Bearer '; cat /etc/aianywhere-botark-relay/windows-token; } |
+  curl -fsS --max-time 15 --noproxy '*' -H @- http://127.0.0.1:19475/v1/assistants |
+  python3 -c 'import json,sys; d=json.load(sys.stdin); print("Ready:", d["ready"], "Assistants:", len(d["bots"]))'
+```
+
+Set the relay's `BRIDGE_BOTARK_WINDOWS_NATIVE_URL=http://127.0.0.1:19475` and `BRIDGE_BOTARK_WINDOWS_NATIVE_TOKEN_FILE=/etc/aianywhere-botark-relay/windows-token` after the Windows directory reports ready. Use `aianywhere-win-hop.service` when checking or stopping this route.

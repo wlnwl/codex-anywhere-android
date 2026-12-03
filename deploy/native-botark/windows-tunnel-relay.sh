@@ -5,15 +5,22 @@ test "$(id -u)" = 0
 user=aianywhere-botark-windows
 base=/var/lib/$user
 etc=/etc/aianywhere-botark-relay
+case "${1:-}" in
+  '') transit=false ;;
+  --transit) transit=true ;;
+  *) echo 'Usage: windows-tunnel-relay.sh [--transit]' >&2; exit 2 ;;
+esac
 read -r type pubkey comment
-read -r token
 [[ $type == ssh-ed25519 && $pubkey =~ ^[A-Za-z0-9+/=]+$ && $comment == "$user" ]]
-[[ $token =~ ^[0-9a-f]{64}$ ]]
 printf '%s %s\n' "$type" "$pubkey" | ssh-keygen -lf - >/dev/null
-install -d -o root -g root -m 0700 "$etc"
-if [[ -e $etc/windows-token ]] && [[ $(cat "$etc/windows-token") != "$token" ]]; then
-  echo 'Existing Windows token differs; use the original local host token' >&2
-  exit 1
+if [[ $transit == false ]]; then
+  read -r token
+  [[ $token =~ ^[0-9a-f]{64}$ ]]
+  install -d -o root -g root -m 0700 "$etc"
+  if [[ -e $etc/windows-token ]] && [[ $(cat "$etc/windows-token") != "$token" ]]; then
+    echo 'Existing Windows token differs; use the original local host token' >&2
+    exit 1
+  fi
 fi
 if ! id "$user" >/dev/null 2>&1; then
   useradd --system --user-group --home-dir "$base" --no-create-home --shell /usr/sbin/nologin "$user"
@@ -71,7 +78,7 @@ if ! /usr/sbin/sshd -t ||
 fi
 # Install only the public key in the SSH account, never the API credential.
 install -o root -g root -m 0644 "$tmp/key" "$base/.ssh/authorized_keys"
-if [[ ! -e $etc/windows-token ]]; then
+if [[ $transit == false && ! -e $etc/windows-token ]]; then
   printf '%s\n' "$token" > "$tmp/token"
   install -o root -g root -m 0600 "$tmp/token" "$etc/windows-token"
 fi

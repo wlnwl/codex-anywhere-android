@@ -1,18 +1,21 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('prepare','register','run')]
+    [ValidateSet('prepare','register','run','disable')]
     [string]$Action,
+    [switch]$Transit,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.:-]*$')][string]$RelayHost,
     [ValidateRange(1,65535)][int]$RelayPort=22
 )
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:LOCALAPPDATA 'AIAnywhere\BotArkNative'
-$key=Join-Path $root 'windows-tunnel-ed25519'
+$suffix=if ($Transit) { '-transit' } else { '' }
+$key=Join-Path $root "windows-tunnel$suffix-ed25519"
 $token=Join-Path $root 'host.token'
-$config=Join-Path $root 'windows-tunnel.json'
-$supervisor=Join-Path $root 'windows-tunnel.ps1'
+$config=Join-Path $root "windows-tunnel$suffix.json"
+$supervisor=Join-Path $root "windows-tunnel$suffix.ps1"
 $name='AI Anywhere Windows BotArk Tunnel'
+if ($Transit) { $name+=' via xjpvps' }
 $sshExe=Join-Path $env:WINDIR 'System32\OpenSSH\ssh.exe'
 if ($Action -eq 'prepare') {
     if (!$RelayHost) { throw 'Supply the hostname verified by SSH known_hosts' }
@@ -64,14 +67,30 @@ if ($Action -eq 'prepare') {
     Write-Output "Prepared Windows BotArk native credentials under $root"
     return
 }
-if ($Action -eq 'register') {
-    if (!(Test-Path -LiteralPath $supervisor)) { throw 'Run prepare first' }
+if ($Action -in 'register','disable') {
     $program=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $argsForRun='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+$supervisor+'" -Action run'
+    if ($Transit) { $argsForRun+=' -Transit' }
     $shortcutPath=Join-Path ([Environment]::GetFolderPath('Startup')) ($name+'.lnk')
     $shell=New-Object -ComObject WScript.Shell
     $shortcut=$shell.CreateShortcut($shortcutPath)
     if ((Test-Path -LiteralPath $shortcutPath) -and $shortcut.Arguments -ne $argsForRun) { throw 'Startup shortcut name already in use' }
+    if ($Action -eq 'disable') {
+        if (Test-Path -LiteralPath $shortcutPath) { Remove-Item -LiteralPath $shortcutPath }
+        $workers=@(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object {
+            $_.ExecutablePath -eq $program -and $_.CommandLine.EndsWith($argsForRun,[StringComparison]::OrdinalIgnoreCase)
+        })
+        foreach ($worker in $workers) {
+            $children=@(Get-CimInstance Win32_Process -Filter "Name = 'ssh.exe' AND ParentProcessId = $($worker.ProcessId)" | Where-Object {
+                $_.ExecutablePath -eq $sshExe -and $_.CommandLine.Contains($key) -and
+                $_.CommandLine.Contains('127.0.0.1:19474:127.0.0.1:19473')
+            })
+            Stop-Process -Id $worker.ProcessId -ErrorAction SilentlyContinue
+            foreach ($child in $children) { Stop-Process -Id $child.ProcessId -ErrorAction SilentlyContinue }
+        }
+        return
+    }
+    if (!(Test-Path -LiteralPath $supervisor)) { throw 'Run prepare first' }
     $shortcut.TargetPath=$program
     $shortcut.Arguments=$argsForRun
     $shortcut.WorkingDirectory=$root
@@ -83,7 +102,7 @@ if ($Action -eq 'register') {
 $endpoint=Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
 if ($endpoint.hostName -notmatch '^[A-Za-z0-9][A-Za-z0-9.:-]*$' -or [int]$endpoint.port -lt 1 -or [int]$endpoint.port -gt 65535) { throw 'Invalid relay endpoint' }
 $created=$false
-$mutex=[Threading.Mutex]::new($true,'Local\AIAnywhere.WindowsBotArkTunnel',[ref]$created)
+$mutex=[Threading.Mutex]::new($true,('Local\AIAnywhere.WindowsBotArkTunnel'+$suffix),[ref]$created)
 if (!$created) { $mutex.Dispose(); return }
 try {
     while ($true) {
