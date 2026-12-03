@@ -94,6 +94,7 @@ export type BridgeMessage = {
   devices?: string[];
   environments?: Array<{ id: string; label: string; online: boolean }>;
   collaboration?: boolean;
+  channelId?: string;
   teamAuth?: import('./team-account').TeamAuth;
   event?: string;
   payload?: Record<string, unknown>;

@@ -40,6 +40,8 @@ Use **Create task** beside a message or reply to choose its assignee and permiss
 
 ### Connect Muse, Dot and Cue
 
+Sign in to the web app and select a project’s Muse, Dot or Cue beside agy and codex in the sidebar to chat directly. Each linked Dot account has its own entry. Returning to an assistant shows your AI Anywhere account’s messages and replies for that channel. Messages go to the conversation bound in BotArk, where members using the same binding may share upstream context.
+
 Codex and agy on Windows can also use these assistants directly through the local BotArk MCP server. Build the Node application, then register a stdio server named **botark** with the absolute paths to Node and `build/botark-mcp/index.js`. The client can call `list_assistants` and then `ask_muse`, `ask_dot` or `ask_cue` with the selected bot and account IDs. The server reads the Windows native host token file locally.
 
 To use assistants on a Windows PC, install the Windows native BotArk build. In **Team workspace → Muse / Dot / Cue**, select the computer name, load its assistants and add the intended account to your project. Windows and cloud accounts can coexist. Jobs for the Windows device run while that PC and BotArk are online. [Windows setup and switching](deploy/native-botark/windows.md)

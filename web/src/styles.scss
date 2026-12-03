@@ -281,6 +281,13 @@ a.sidebar-collab, a.sidebar-connect-agent { text-decoration: none; }
   &[aria-pressed=true] { border-color: appearance.line(#3f6297); color: appearance.text(#e2edff); background: appearance.surface(#1d304e); }
 }
 .environment-shortcut-status { display: flex; align-items: center; flex: 0 0 auto; }
+.environment-shortcuts.with-assistants {
+  grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(min(76px, 100%), 1fr));
+  grid-auto-rows: minmax(32px, auto);
+  .environment-shortcut { height: auto; }
+  .assistant-shortcut { display: grid; align-content: center; gap: 0; }
+  .assistant-shortcut small { font-size: 10px; line-height: 1.25; color: appearance.text(#9eacc1); overflow-wrap: anywhere; }
+}
 .environment-shortcut-status .environment-status-dot { width: 5px; height: 5px; flex: 0 0 5px; box-shadow: none; }
 .environment-empty { margin: 0; padding: 8px 4px; color: appearance.text(#8e9cb1); font-size: 12px; }
 .environment-offline {
@@ -745,6 +752,22 @@ a.sidebar-collab, a.sidebar-connect-agent { text-decoration: none; }
   -ms-overflow-style: none;
 }
 .message-list::-webkit-scrollbar { width: 0; height: 0; }
+.direct-chat {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  .composer { grid-template-columns: minmax(0, 1fr) auto; padding-left: 14px; }
+  .send-button:disabled { opacity: .45; }
+  .direct-turns { display: grid; gap: 12px; }
+  .direct-user, .direct-reply { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+  .direct-user { justify-items: end; }
+  .direct-user .message { white-space: pre-wrap; }
+  .direct-reply { margin-bottom: 12px; }
+  .direct-meta, .direct-source, .direct-account-note, .direct-note, .direct-pending { color: appearance.text(#96a5ba); font-size: 12px; }
+  .direct-meta { font-size: 11px; }
+  .direct-source { text-align: center; overflow-wrap: anywhere; }
+  .direct-note { overflow-wrap: anywhere; }
+  .direct-account-note { margin: 0 auto 6px; max-width: $content-width; }
+  .direct-note button { margin-inline-start: .5em; }
+}
 .load-older {
   min-height: 34px;
   display: flex;

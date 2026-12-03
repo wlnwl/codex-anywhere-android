@@ -80,6 +80,7 @@ import { useTimelineImages } from './timeline-images';
 import { loadHistoryPage } from './history-page-loader';
 import { useConversationExecution } from './conversation-execution';
 import { SessionSidebar } from './session-sidebar';
+import { useDirectChannels } from './direct-channels';
 import { SessionRenameDialog } from './session-rename-dialog';
 import { SessionArchiveDialog } from './session-archive-dialog';
 import { ApprovalNotice, ArchivedSessionNotice } from './session-notices';
@@ -185,6 +186,7 @@ const PairingDialog = lazy(() => import('./pairing-dialog').then((module) => ({
 })));
 const AccountDialog = lazy(() => import('./account-dialog').then(({ AccountDialog }) => ({ default: AccountDialog })));
 const DotDialog = lazy(() => import('./dot-dialog').then(({ DotDialog }) => ({ default: DotDialog })));
+const DirectChat = lazy(() => import('./direct-chat'));
 const CollaborationBoard = lazy(() => import('./collaboration-board'));
 const TeamLogin = lazy(() => import('./team-account').then(({ TeamLogin }) => ({ default: TeamLogin })));
 const TeamSettings = lazy(() => import('./team-account').then(({ TeamSettings }) => ({ default: TeamSettings })));
@@ -324,6 +326,7 @@ export default function App({ initialPairingInput = null, workspacePage = false 
   const [teamSettingsOpen, setTeamSettingsOpen] = useState(false);
   const [relayOnline, setRelayOnline] = useState(false);
   const [collaborationRevision, setCollaborationRevision] = useState(0);
+  const [directRevisions, setDirectRevisions] = useState<Record<string, number>>({});
   useEffect(() => {
     if (!authenticated) {
       setDotEnvironmentId(null);
@@ -370,7 +373,6 @@ export default function App({ initialPairingInput = null, workspacePage = false 
   const selectedRequestRef = useRef(0);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const messageContentRef = useRef<HTMLDivElement | null>(null);
-  const viewport = useConversationScroll(messageListRef, messageContentRef, `${environmentId}:${threadId}`, initialBootstrapPending);
   const streamItemRef = useRef<{ id: string; kind: TimelineKind; sourceItemId: string } | null>(null);
   const activeTurnIdRef = useRef('');
   const executionVersionRef = useRef(0);
@@ -392,6 +394,12 @@ export default function App({ initialPairingInput = null, workspacePage = false 
   const sessionAttentionRef = useRef(sessionAttention);
   const requestManagerRef = useRef<BridgeRequestManager | null>(null);
   const relayRequestsRef = useRef<BridgeRequestManager | null>(null);
+  const requestCollaboration = useCallback(<T,>(action: string, payload: Record<string, unknown>) =>
+    relayRequestsRef.current!.request<T>(action, payload, { timeoutMs: 30_000 }), []);
+  const directAccount = !workspacePage && authenticated ? teamAuth?.account?.id || '' : '';
+  const direct = useDirectChannels(directAccount, relayOnline, collaborationRevision, requestCollaboration);
+  const directId = direct.error === 'unsupported_relay_action' ? '' : direct.id;
+  const viewport = useConversationScroll(messageListRef, messageContentRef, `${environmentId}:${threadId}`, initialBootstrapPending || !!directId);
   if (!relayRequestsRef.current) relayRequestsRef.current = new BridgeRequestManager({
     isConnected: () => Boolean(socketAuthenticatedRef.current && socketRef.current?.readyState === WebSocket.OPEN),
     send: frame => {
@@ -720,6 +728,11 @@ export default function App({ initialPairingInput = null, workspacePage = false 
   }, [refreshSessions, replayPendingRequests]);
 
   const handleBridgeMessage = useCallback((message: BridgeMessage) => {
+    if (message.type === 'direct.changed' && message.channelId) {
+      const id = message.channelId;
+      setDirectRevisions(previous => ({ ...previous, [id]: (previous[id] || 0) + 1 }));
+      return;
+    }
     if (message.type === 'collab.changed') {
       setCollaborationRevision(revision => revision + 1);
       return;
@@ -1715,8 +1728,7 @@ export default function App({ initialPairingInput = null, workspacePage = false 
     setNewSessionDialogOpen(true);
   }, [connectorStatus?.allowedRoots, newSessionCwd]);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
-  const requestCollaboration = useCallback(<T,>(action: string, payload: Record<string, unknown>) =>
-    relayRequestsRef.current!.request<T>(action, payload, { timeoutMs: 30_000 }), []);
+  const openDirect = (id: string) => { direct.select(id); closeDrawer(); };
 
   const archiveSession = useCallback(async () => {
     const target = archiveTarget;
@@ -2409,11 +2421,12 @@ export default function App({ initialPairingInput = null, workspacePage = false 
     [executionActive, timeline],
   );
 
-  useSidePanelSession({ environmentId: authenticated ? environmentId : '', threadId: authenticated ? threadId : null,
-    title: authenticated ? String(sessions.find((session) => session.id === threadId)?.title || '').slice(0, 160) : '',
-    online: authenticated && online }, authenticated && !workspacePage);
+  const sharedDeviceSession = authenticated && !directId;
+  useSidePanelSession({ environmentId: sharedDeviceSession ? environmentId : '', threadId: sharedDeviceSession ? threadId : null,
+    title: sharedDeviceSession ? String(sessions.find((session) => session.id === threadId)?.title || '').slice(0, 160) : '',
+    online: sharedDeviceSession && online }, authenticated && !workspacePage);
 
-  if (!pairingDialogOpen && (initialBootstrapPending || (!authenticated && !teamAuth && !relayUsesPairing))) {
+  if (!pairingDialogOpen && ((initialBootstrapPending && !directId) || (!authenticated && !teamAuth && !relayUsesPairing))) {
     return <StartupScreen status={statusText} />;
   }
 
@@ -2495,7 +2508,11 @@ export default function App({ initialPairingInput = null, workspacePage = false 
         search={sessionSearch}
         onSearchOpenChange={setSearchOpen}
         onSearchChange={setSessionSearch}
-        onEnvironmentChange={selectEnvironment}
+        onEnvironmentChange={id => {
+          if (directId) { direct.select(''); closeDrawer(); }
+          selectEnvironment(id);
+        }}
+        directChannels={direct.channels} directChannelId={directId} onDirectChange={openDirect}
         onNewSession={beginNewSession}
         supportsCollaboration={supportsCollaboration}
         onOpenTeam={teamAuth?.account ? () => { setTeamSettingsOpen(true); setDrawerOpen(false); } : undefined}
@@ -2678,7 +2695,12 @@ export default function App({ initialPairingInput = null, workspacePage = false 
         onStop={() => void stopTurn()}
       />
 
-      <section className="conversation">
+      {directId ? <Suspense fallback={<section className="conversation" aria-busy="true" />}>
+        <DirectChat key={JSON.stringify([directAccount, directId])} channel={direct.channels?.find(channel => channel.id === directId)}
+          channelsLoaded={!!direct.channels} directoryError={direct.error} onReloadDirectory={direct.retry}
+          online={relayOnline} revision={directRevisions[directId] || 0} request={requestCollaboration}
+          openSidebar={() => setDrawerOpen(true)} />
+      </Suspense> : <section className="conversation">
         <header className="topbar">
           <button className="icon-button mobile-only" onClick={() => setDrawerOpen(true)} aria-label={t('展开会话列表', 'Expand session list')} title={t('展开会话列表', 'Expand session list')}>
             <SidebarIcon name="panel-open" />
@@ -2957,7 +2979,7 @@ export default function App({ initialPairingInput = null, workspacePage = false 
             : legacyComposerBusy ? t('请等电脑上的任务结束后再发送。', 'Wait for the task on your computer to finish before sending.')
               : t('Ctrl/⌘+V 粘贴图片 · Ctrl/⌘+Enter 发送', 'Ctrl/⌘+V to paste an image · Ctrl/⌘+Enter to send')}</small>
         </footer>}
-      </section>
+      </section>}
     </main>
   );
 }

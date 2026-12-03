@@ -11,6 +11,7 @@ import { t } from './i18n';
 import { SidebarIcon } from './ui-components';
 import { EnvironmentSwitcher } from './environment-switcher';
 import type { EnvironmentLabels } from './execution-environments';
+import type { DirectChannel } from '../../src/shared/direct-chat';
 
 type SessionSidebarProps = {
   open: boolean;
@@ -28,6 +29,9 @@ type SessionSidebarProps = {
   onSearchOpenChange: (open: boolean) => void;
   onSearchChange: (search: string) => void;
   onEnvironmentChange: (environmentId: string) => void;
+  directChannels?: DirectChannel[];
+  directChannelId?: string;
+  onDirectChange?: (id: string) => void;
   onNewSession: () => void;
   supportsCollaboration?: boolean;
   onOpenTeam?: () => void;
@@ -55,6 +59,9 @@ export const SessionSidebar = memo(function SessionSidebar({
   onSearchOpenChange,
   onSearchChange,
   onEnvironmentChange,
+  directChannels,
+  directChannelId,
+  onDirectChange,
   onNewSession,
   supportsCollaboration,
   onOpenTeam,
@@ -76,7 +83,7 @@ export const SessionSidebar = memo(function SessionSidebar({
       <div className="sidebar-head">
         <div><p className="eyebrow">AI ANYWHERE</p></div>
         <div className="sidebar-actions">
-          <button className="sidebar-tool" onClick={onNewSession} aria-label={t('新会话', 'New session')} title={t('新会话', 'New session')}>
+          {!directChannelId && <><button className="sidebar-tool" onClick={onNewSession} aria-label={t('新会话', 'New session')} title={t('新会话', 'New session')}>
             <SidebarIcon name="plus" />
           </button>
           <button
@@ -89,7 +96,7 @@ export const SessionSidebar = memo(function SessionSidebar({
             title={searchOpen ? t('收起搜索', 'Collapse search') : t('搜索会话', 'Search sessions')}
           >
             <SidebarIcon name="search" />
-          </button>
+          </button></>}
           <button className="sidebar-tool mobile-only" onClick={onClose} aria-label={t('收起会话列表', 'Collapse session list')} title={t('收起会话列表', 'Collapse session list')}>
             <SidebarIcon name="panel-close" />
           </button>
@@ -109,11 +116,12 @@ export const SessionSidebar = memo(function SessionSidebar({
       </a>}
       <EnvironmentSwitcher value={environmentId} environmentIds={environmentIds}
         labels={environmentLabels} onRename={onEnvironmentRename}
+        directChannels={directChannels} directChannelId={directChannelId} onDirectChange={onDirectChange}
         onlineEnvironmentIds={onlineEnvironmentIds} onChange={onEnvironmentChange} />
       {supportsCollaboration && <a className="sidebar-connect-agent" href="/workspace?view=local" target="_blank" rel="noopener">
         <SidebarIcon name="plus" />{t('连接其他 Agent', 'Connect another agent')}
       </a>}
-      {searchOpen && (
+      {!directChannelId && searchOpen && (
         <label className="compact-search session-search-panel">
           <span className="compact-search-icon"><SidebarIcon name="search" /></span>
           <input
@@ -130,7 +138,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           />
         </label>
       )}
-      <nav className="session-list">
+      {!directChannelId && <nav className="session-list">
         {visibleSessions.map((session) => {
           const sessionRunning = isSessionRunning(session.status)
             || attention[session.id] === 'running'
@@ -160,7 +168,7 @@ export const SessionSidebar = memo(function SessionSidebar({
           );
         })}
         {!visibleSessions.length && <p className="empty-list">{t('没有匹配的会话', 'No matching sessions')}</p>}
-      </nav>
+      </nav>}
     </aside>
   );
 });
