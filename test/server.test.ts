@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -241,6 +242,110 @@ test('cloud BotArk discovers accounts, isolates desktop history and sends throug
   delete process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE;
   assert.equal((await rpc(owner, 'agent.test', { id: native.id })).error, 'botark_source_mismatch');
   assert.equal(turns.length, 3);
+});
+
+test('native BotArk channels on Windows and xjpvps keep separate identities, credentials, ownership and failures', { timeout: 15_000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'two-botark-nodes-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const env = {
+    BRIDGE_BOTARK_NATIVE_URL: 'http://127.0.0.1:19473', BRIDGE_BOTARK_NATIVE_TOKEN_FILE: join(dir, 'cloud-key'),
+    BRIDGE_BOTARK_WINDOWS_NATIVE_URL: 'http://localhost:19474', BRIDGE_BOTARK_WINDOWS_NATIVE_TOKEN_FILE: join(dir, 'windows-key'),
+    BRIDGE_BOTARK_CLOUD_NAME: 'xjpvps', BRIDGE_BOTARK_WINDOWS_NAME: 'DESKTOP-ROOM',
+  };
+  const old = Object.keys(env).map(key => [key, process.env[key]] as const);
+  Object.assign(process.env, env);
+  t.after(() => { for (const [key, value] of old) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+  await writeFile(env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE, TOKEN);
+  await writeFile(env.BRIDGE_BOTARK_WINDOWS_NATIVE_TOKEN_FILE, CONNECTOR_TOKEN);
+
+  // This is the v1 encrypted representation written before channels carried a native node.
+  const file = join(dir, 'channels.json');
+  const selected = { platform: 'dot', botId: 'same-bot', accountId: 'same-account' };
+  const oldCloud = { id: 'api:original', name: 'Dot', provider: 'botark-dot', model: selected.botId,
+    baseUrl: '', enabled: true, apiKey: '', botArkMode: 'cloud', botArkAccountId: selected.accountId };
+  const key = randomBytes(32), iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify([oldCloud]), 'utf8'), cipher.final()]);
+  await writeFile(file + '.key', key);
+  await writeFile(file, JSON.stringify({ version: 1, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: encrypted.toString('base64') }));
+  const requests: string[] = [];
+  let windowsOffline = false;
+  const fetcher: typeof fetch = async (url, init) => {
+    const { port, hostname, pathname } = new URL(String(url));
+    assert.equal(hostname, '127.0.0.1');
+    assert.ok(port === '19473' || port === '19474');
+    const node = port === '19473' ? 'cloud' : 'windows';
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + (node === 'cloud' ? TOKEN : CONNECTOR_TOKEN));
+    requests.push(node + pathname);
+    if (node === 'windows' && windowsOffline) throw new Error('offline');
+    if (pathname === '/v1/turns') {
+      const body = JSON.parse(String(init?.body));
+      assert.deepEqual([body.botId, body.accountId, body.platform], [selected.botId, selected.accountId, selected.platform]);
+      return Response.json({ text: node + ' replied' });
+    }
+    assert.equal(pathname, '/v1/assistants');
+    return Response.json({ ready: true, bots: [{ ...selected, name: 'Dot', accountName: node + ' account', status: 'online' }] });
+  };
+  const channels = new AgentChannels(file, { fetch: fetcher });
+  const server = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, agentChannels: channels });
+  t.after(() => server.close());
+  const addr = await server.listen(0, '127.0.0.1');
+  const browser = (identity = createDeviceIdentity(), preapprove = true) => authenticateSocket({
+    role: 'client', identity, url: 'ws://127.0.0.1:' + addr.port + '/ws', registry: server.deviceRegistry, preapprove,
+  });
+  const setup = await browser();
+  await rpc(setup.socket, 'team.bootstrap', { username: 'owner', password: 'fixture owner password' });
+  const owner = (await browser(setup.identity)).socket;
+  await rpc(owner, 'team.createMember', { username: 'member', password: 'fixture member password' });
+  const login = await browser(undefined, false);
+  await rpc(login.socket, 'team.login', { username: 'member', password: 'fixture member password' });
+  const member = (await browser(login.identity, false)).socket;
+  assert.deepEqual((await rpc(owner, 'collab.list')).data.botArkNodes, { cloud: 'xjpvps', windows: 'DESKTOP-ROOM' });
+  for (const action of ['agent.botark.refresh', 'agent.botark.import']) {
+    assert.equal((await rpc(member, action, { ...selected, node: 'windows' })).error, 'account_forbidden');
+    assert.equal((await rpc(owner, action, { ...selected, node: 'elsewhere' })).error, 'botark_unknown_node');
+    assert.equal((await rpc(owner, action, { ...selected, node: null })).error, 'botark_unknown_node');
+  }
+  assert.deepEqual(requests, []);
+  assert.equal((await rpc(owner, 'agent.botark.refresh', { node: 'windows' })).data.bots[0].accountName, 'windows account');
+  const [cloud, win] = await Promise.all([rpc(owner, 'agent.botark.import', selected), rpc(owner, 'agent.botark.import', { ...selected, node: 'windows' })]);
+  assert.equal(cloud.data.channel.id, oldCloud.id);
+  assert.equal(cloud.data.channel.botArkNode, 'cloud');
+  assert.equal(win.data.channel.botArkNode, 'windows');
+  assert.notEqual(win.data.channel.id, oldCloud.id);
+  const reloaded = new AgentChannels(file, { fetch: fetcher });
+  assert.deepEqual(reloaded.list().map(c => c.botArkNode).sort(), ['cloud', 'windows']);
+  assert.equal((await rpc(owner, 'agent.botark.import', { ...selected, node: 'windows' })).data.channel.id, win.data.channel.id);
+  const catalog = (await rpc(member, 'collab.list')).data.agentCatalog;
+  assert.ok(catalog.find((r: {id: string}) => r.id === win.data.channel.id).aliases.includes('Dot · DESKTOP-ROOM'));
+  assert.equal((await rpc(member, 'agent.test', { id: win.data.channel.id })).error, 'account_forbidden');
+  await Promise.all([reloaded.test(oldCloud.id), reloaded.test(win.data.channel.id)]);
+  assert.deepEqual(requests.slice(-2).sort(), ['cloud/v1/turns', 'windows/v1/turns']);
+  windowsOffline = true;
+  const count = requests.length;
+  assert.equal((await rpc(owner, 'agent.botark.refresh', { node: 'windows' })).error, 'botark_cloud_unreachable');
+  assert.equal((await rpc(owner, 'agent.test', { id: win.data.channel.id })).error, 'botark_cloud_unreachable');
+  assert.deepEqual(requests.slice(count), ['windows/v1/assistants', 'windows/v1/turns']);
+  assert.equal((await rpc(owner, 'agent.botark.refresh')).data.bots[0].accountName, 'cloud account');
+  assert.equal((await rpc(owner, 'agent.test', { id: oldCloud.id })).ok, true);
+  process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL = 'https://not-loopback.example';
+  const attempted = requests.length;
+  assert.equal((await rpc(owner, 'agent.botark.import', { ...selected, node: 'windows' })).error, 'botark_cloud_config_invalid');
+  assert.equal(requests.length, attempted);
+  delete process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL;
+  delete process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_TOKEN_FILE;
+  assert.equal((await rpc(owner, 'agent.test', { id: win.data.channel.id })).error, 'botark_node_unavailable');
+  assert.equal((await rpc(owner, 'agent.botark.refresh', { node: 'windows' })).error, 'botark_node_unavailable');
+  assert.equal(requests.length, attempted);
+  assert.equal((await rpc(owner, 'collab.list')).data.channels.find((c: {id:string}) => c.id === win.data.channel.id).enabled, false);
+  process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL = env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL;
+  process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_TOKEN_FILE = env.BRIDGE_BOTARK_WINDOWS_NATIVE_TOKEN_FILE;
+  delete process.env.BRIDGE_BOTARK_NATIVE_URL;
+  delete process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE;
+  assert.deepEqual((await rpc(owner, 'collab.list')).data.botArkNodes, { windows: 'DESKTOP-ROOM' });
+  assert.equal((await rpc(owner, 'agent.botark.refresh')).error, 'botark_node_unavailable');
+  assert.equal((await rpc(owner, 'agent.test', { id: oldCloud.id })).error, 'botark_node_unavailable');
+  assert.equal(requests.length, attempted);
 });
 
 test('only owners can approve pending signed connectors and reconnect them under their claimed route', { timeout: 15_000 }, async t => {

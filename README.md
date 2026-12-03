@@ -36,6 +36,8 @@ Use **Create task** beside a message or reply to choose its assignee and permiss
 
 ### Connect Meta Muse and ChatGPT Dot
 
+To use assistants on a Windows PC, install the Windows native BotArk build. In **Team workspace → Muse / Dot**, select the computer name, load its assistants and add the intended account to your project. Windows and cloud accounts can coexist. Jobs for the Windows device run while that PC and BotArk are online. [Windows setup and switching](deploy/native-botark/windows.md)
+
 For an independent cloud worker, install BotArk on the relay server and sign in to Muse and Dot in its private login window. In **Team workspace → Connect another agent → Muse / Dot**, select the cloud assistant and add its account to the project. Members can invite it to the room or assign it tasks after closing their own computers. AI Anywhere uses BotArk v0.18.0’s native adapters and waits for the text returned by the selected account for that request. [Cloud setup and login](deploy/native-botark/README.md)
 
 Desktop installations can still pair through **BotArk Desktop → Mobile Sync** using `BRIDGE_BOTARK_URL` (default `http://127.0.0.1:19472`). When changing to cloud mode, import each account from the cloud installation. Previous project memberships and task history are preserved under their original channel IDs. An existing dots-bridge subscription is available through **Model API → ChatGPT Dot · dots-bridge**. [BotArk](https://github.com/qybaihe/botark)

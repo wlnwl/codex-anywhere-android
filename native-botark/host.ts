@@ -1,6 +1,7 @@
 import { ipcMain, type BrowserWindow, type IpcMainEvent } from 'electron'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { runDotRpc } from '../dot/dotIpc'
 import { isDotAckMessage } from '../dot/dotNormalizers'
@@ -36,7 +37,11 @@ async function readTurn(request: IncomingMessage) {
 }
 
 export function installNativeHost(win: BrowserWindow, manager: NativeMuseManager) {
-  const tokenFile = process.env.BOTARK_NATIVE_TOKEN_FILE
+  let tokenFile = process.env.BOTARK_NATIVE_TOKEN_FILE
+  if (!tokenFile && process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    const path = join(process.env.LOCALAPPDATA, 'AIAnywhere', 'BotArkNative', 'host.token')
+    if (existsSync(path)) tokenFile = path
+  }
   if (!tokenFile) return
   const token = readFileSync(tokenFile, 'utf8').trim()
   if (Buffer.byteLength(token) < 32) throw new Error('Invalid BotArk native token file')

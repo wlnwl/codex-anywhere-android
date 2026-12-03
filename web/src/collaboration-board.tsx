@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CollabMember, CollabProject } from '../../src/shared/collaboration';
 import { CollaborationRoom } from './collaboration-room';
 import { CollaborationFiles } from './collaboration-files';
-import { AgentChannelsPanel, historicalChannel, type BotArkMode, type Channel } from './agent-channels';
+import { AgentChannelsPanel, channelDisplayName, historicalChannel, type BotArkMode, type BotArkNodes, type Channel } from './agent-channels';
 import { BotArkPanel } from './botark-panel';
 import { isBotArkProvider } from '../../src/shared/agent-providers';
 import { LocalAgentPanel, WorkerForm } from './local-agent-panel';
@@ -42,6 +42,7 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
   const [projects, setProjects] = useState<CollabProject[] | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [botArkMode, setBotArkMode] = useState<BotArkMode>('desktop');
+  const [botArkNodes, setBotArkNodes] = useState<BotArkNodes>();
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [canManageChannels, setCanManageChannels] = useState(false);
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(window.location?.search).get('project') || '');
@@ -71,10 +72,11 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
   useEffect(() => {
     if (!relayOnline) return;
     let current = true;
-    request<{ projects: CollabProject[]; agentCatalog?: CatalogEntry[]; channels?: Channel[]; botArkMode?: BotArkMode; canManageChannels?: boolean }>('collab.list', {}).then(response => {
+    request<{ projects: CollabProject[]; agentCatalog?: CatalogEntry[]; channels?: Channel[]; botArkMode?: BotArkMode; botArkNodes?: BotArkNodes; canManageChannels?: boolean }>('collab.list', {}).then(response => {
       if (current) {
         setProjects(response.projects); setChannels(response.channels ?? []);
         setBotArkMode(response.botArkMode ?? 'desktop');
+        setBotArkNodes(response.botArkNodes);
         setCatalog(response.agentCatalog ?? []);
         setCanManageChannels(response.canManageChannels === true); setReadError('');
       }
@@ -149,9 +151,9 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
           <button type="button" disabled={busy} onClick={() => { setCreating(value => !value); setWriteError(''); }}>{creating ? t('取消', 'Cancel') : t('新建项目', 'New project')}</button>
         </div>}
         {view === 'api' && canManageChannels && <AgentChannelsPanel key={view + (creating ? 'new-project' : project?.id ?? '')}
-          channels={channels} botArkMode={botArkMode} project={creating ? undefined : project} initialOpen={view === 'api'}
+          channels={channels} botArkMode={botArkMode} botArkNodes={botArkNodes} project={creating ? undefined : project} initialOpen={view === 'api'}
           request={request} online={relayOnline} refresh={() => setRefresh(value => value + 1)} />}
-        {view === 'botark' && (canManageChannels ? <BotArkPanel key={botArkMode} mode={botArkMode} project={creating ? undefined : project} channels={channels} request={request} online={relayOnline}
+        {view === 'botark' && (canManageChannels ? <BotArkPanel key={botArkMode} mode={botArkMode} nodes={botArkNodes} project={creating ? undefined : project} channels={channels} request={request} online={relayOnline}
           refresh={() => setRefresh(v => v + 1)} /> : <p>{t('请由团队管理员连接个人助手。', 'A team owner can connect personal assistants.')}</p>)}
         {view === 'local' && <LocalAgentPanel request={request} isOwner={isOwner} online={relayOnline}
           onApproved={id => {setSelectedWorker(id); setRefresh(value => value + 1);}} />}
@@ -175,15 +177,15 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
             </section>
           : view === 'board' && <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
               labels={labels} busy={busy} commit={commit} request={request} revision={revision}
-              channels={channels} botArkMode={botArkMode} catalog={catalog} canManageChannels={canManageChannels} connectAgent={() => setView('local')} connectPersonal={() => setView('botark')} refresh={() => setRefresh(value => value + 1)} />}
+              channels={channels} botArkMode={botArkMode} botArkNodes={botArkNodes} catalog={catalog} canManageChannels={canManageChannels} connectAgent={() => setView('local')} connectPersonal={() => setView('botark')} refresh={() => setRefresh(value => value + 1)} />}
       </>}
     </div>
   </main>;
 }
 
-function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, botArkMode, catalog, canManageChannels, refresh, connectAgent, connectPersonal }: Devices & {
+function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, botArkMode, botArkNodes, catalog, canManageChannels, refresh, connectAgent, connectPersonal }: Devices & {
   project: CollabProject; busy: boolean; commit: Commit; request: Request; revision: number;
-  channels: Channel[]; botArkMode: BotArkMode; catalog: CatalogEntry[]; canManageChannels: boolean; refresh: () => void; connectAgent: () => void; connectPersonal: () => void;
+  channels: Channel[]; botArkMode: BotArkMode; botArkNodes?: BotArkNodes; catalog: CatalogEntry[]; canManageChannels: boolean; refresh: () => void; connectAgent: () => void; connectPersonal: () => void;
 }) {
   const [tab, setTab] = useState<'room' | 'tasks' | 'settings'>('room');
   const [taskDraft, setTaskDraft] = useState<{ text: string; target?: string }>();
@@ -209,15 +211,16 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const name = (id: string) => {
     const channel = channels.find(c => c.id === id);
     if (!channel) return catalog.find(agent => agent.id === id)?.name || environmentDisplayName(id, labels);
-    return channels.some(c => c.id !== id && c.name === channel.name)
-      ? channel.name + ' · ' + id.replace(/^api:/, '').slice(0, 8) : channel.name;
+    const display = channelDisplayName(channel, botArkNodes);
+    return channels.some(c => c.id !== id && channelDisplayName(c, botArkNodes) === display)
+      ? display + ' · ' + id.replace(/^api:/, '').slice(0, 8) : display;
   };
   const availability = (id: string) => {
     const channel = channels.find(c => c.id === id);
     if (!channel) return onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline');
     if (historicalChannel(channel, botArkMode)) return t('历史通道 · 当前模式不可用', 'Historical channel · unavailable in this mode');
     if (!channel.enabled) return t('通道已暂停', 'Channel paused');
-    if (isBotArkProvider(channel.provider)) return botArkMode === 'cloud' ? t('已绑定云端账号', 'Cloud account linked') : t('已绑定 BotArk 账号', 'BotArk account linked');
+    if (isBotArkProvider(channel.provider)) return t('已绑定 BotArk 账号', 'BotArk account linked');
     return channel.provider === 'dot' ? t('已配置事件桥', 'Event bridge configured') : t('API 已启用', 'API enabled');
   };
   const tasks = project.tasks.filter(task => !task.roomMessageId).sort((a, b) => b.createdAt - a.createdAt);
@@ -361,7 +364,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
           commit={commit} selected={selectedWorker} onSelect={setSelectedWorker} />
       </details>
     </section>
-    {canManageChannels && <AgentChannelsPanel channels={channels} botArkMode={botArkMode} project={project} request={request} online={!busy} refresh={refresh} />}
+    {canManageChannels && <AgentChannelsPanel channels={channels} botArkMode={botArkMode} botArkNodes={botArkNodes} project={project} request={request} online={!busy} refresh={refresh} />}
     <div className="collab-delete">
       {confirmDelete ? <>
         <p>{t(`删除“${project.name}”将永久清除该项目的 ${tasks.length} 项任务、聊天室记录、执行结果、共享文件和设备配置。`,

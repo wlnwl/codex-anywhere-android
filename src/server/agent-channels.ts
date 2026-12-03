@@ -4,12 +4,12 @@ import { dirname } from 'node:path';
 import { DOT_MAX_TEXT_LENGTH, DotBridge } from '../connector/dot-bridge.js';
 import { agentProviders, isAgentProvider, isBotArkProvider, type AgentProvider } from '../shared/agent-providers.js';
 import { botArkBaseUrl, type BotArkBot, type BotArkPairing } from './botark-pairing.js';
-import { botArkMode, nativeBotArkAssistants, runNativeBotArkAgent, type BotArkMode } from './botark-native.js';
+import { botArkMode, botArkNodes, nativeBotArkAssistants, requestedBotArkNode, runNativeBotArkAgent, type BotArkMode, type BotArkNode } from './botark-native.js';
 import { runBotArkAgent } from '../connector/botark.js';
 import type { CollabAssignment } from '../shared/collaboration.js';
 
 export type { AgentProvider } from '../shared/agent-providers.js';
-export type AgentChannel = { id: string; name: string; provider: AgentProvider; model: string; models?: string[]; baseUrl: string; enabled: boolean; webSearch?: boolean; botArkMode?: BotArkMode };
+export type AgentChannel = { id: string; name: string; provider: AgentProvider; model: string; models?: string[]; baseUrl: string; enabled: boolean; webSearch?: boolean; botArkMode?: BotArkMode; botArkNode?: BotArkNode };
 type StoredChannel = AgentChannel & { apiKey: string; botArkAccountId?: string };
 type ChannelOptions = { allowedOrigins?: string[]; fetch?: typeof fetch };
 type Citation = { url?: string };
@@ -29,9 +29,13 @@ function field(value: unknown, limit: number, error: string) {
   return value.trim();
 }
 
-function publicChannel({ id, name, provider, model, models, baseUrl, enabled, botArkMode: source }: StoredChannel): AgentChannel {
+function publicChannel({ id, name, provider, model, models, baseUrl, enabled, botArkMode: source, botArkNode }: StoredChannel): AgentChannel {
   if (isBotArkProvider(provider)) {
     const mode = source ?? 'desktop';
+    if (mode === 'cloud') {
+      const node = botArkNode ?? 'cloud';
+      return { id, name, provider, model, baseUrl, enabled: enabled && Boolean(botArkNodes()[node]), botArkMode: mode, botArkNode: node };
+    }
     return { id, name, provider, model, baseUrl, enabled: enabled && mode === botArkMode(), botArkMode: mode };
   }
   const webSearch = (provider === 'anthropic' || provider === 'openai-compatible') && baseUrl === agentProviders[provider].baseUrl;
@@ -136,22 +140,23 @@ export class AgentChannels {
     return publicChannel(channel);
   }
 
-  nativeAssistants() {
-    return nativeBotArkAssistants(this.fetcher);
+  nativeAssistants(node: BotArkNode) {
+    return nativeBotArkAssistants(node, this.fetcher);
   }
 
-  importBotArk(pairing: BotArkPairing | 'cloud', bot: BotArkBot, isBusy?: (id: string) => boolean) {
-    const mode = pairing === 'cloud' ? 'cloud' : 'desktop';
+  importBotArk(source: BotArkPairing | BotArkNode, bot: BotArkBot, isBusy?: (id: string) => boolean) {
+    const node = typeof source === 'string' ? requestedBotArkNode(source) : undefined;
+    const mode = node ? 'cloud' : 'desktop';
     if (mode !== botArkMode()) throw new Error('botark_source_mismatch');
     const provider = bot.platform === 'dot' ? 'botark-dot' : 'botark-muse';
-    const baseUrl = pairing === 'cloud' ? '' : pairing.baseUrl;
+    const baseUrl = typeof source === 'string' ? '' : source.baseUrl;
     const previous = this.channels.find(c => c.provider === provider && c.baseUrl === baseUrl && (c.botArkMode ?? 'desktop') === mode &&
-      c.model === bot.id && c.botArkAccountId === bot.accountId);
+      (!node || (c.botArkNode ?? 'cloud') === node) && c.model === bot.id && c.botArkAccountId === bot.accountId);
     if (previous && isBusy?.(previous.id)) throw new Error('agent_channel_busy');
     if (!previous && this.channels.length >= 64) throw new Error('agent_channel_limit');
     const channel: StoredChannel = { id: previous?.id || 'api:' + randomUUID(), name: bot.name, provider,
-      model: bot.id, baseUrl, botArkMode: mode, botArkAccountId: bot.accountId,
-      apiKey: pairing === 'cloud' ? '' : pairing.deviceToken, enabled: true };
+      model: bot.id, baseUrl, botArkMode: mode, ...(node && { botArkNode: node }), botArkAccountId: bot.accountId,
+      apiKey: typeof source === 'string' ? '' : source.deviceToken, enabled: true };
     this.persist(previous ? this.channels.map(row => row === previous ? channel : row) : [...this.channels, channel]);
     return publicChannel(channel);
   }
@@ -227,7 +232,7 @@ export class AgentChannels {
       const turn = { botId: channel.model, accountId: channel.botArkAccountId, platform,
         text: testing ? prompt : context + '\n\n' + prompt, requestId: randomUUID() };
       const stop = signal ?? AbortSignal.timeout(300_000);
-      if (mode === 'cloud') return runNativeBotArkAgent(turn, stop, this.fetcher);
+      if (mode === 'cloud') return runNativeBotArkAgent(requestedBotArkNode(channel.botArkNode), turn, stop, this.fetcher);
       if (channel.baseUrl !== botArkBaseUrl()) throw new Error('botark_pairing_required');
       return runBotArkAgent({ ...turn, baseUrl: channel.baseUrl, deviceToken: channel.apiKey, signal: stop });
     }

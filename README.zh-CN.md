@@ -37,6 +37,8 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。登录后可以在网�
 
 ### 接入 Meta Muse 和 ChatGPT Dot
 
+要使用这台电脑上已登录的 Muse 和 Dot，可安装 Windows 原生版 BotArk。在「协作工作台 → Muse / Dot」选电脑名，读取助手并将指定账号加入项目。Windows 和云端账号可以同时使用，聊天和任务会交给绑定的那台设备。分配给 Windows 的任务需要电脑开机并运行 BotArk。[Windows 原生版安装和切换](deploy/native-botark/windows.md)
+
 要让助手在个人电脑关机后继续运行，可在中继服务器上部署 BotArk，通过云端的私有登录窗口分别登录 Muse 和 Dot。团队管理员在「协作工作台 → 连接其他 Agent → Muse / Dot」选择云端账号并加入项目，成员就可以在聊天室邀请它，或把任务分配给它。AI Anywhere 调用 BotArk v0.18.0 的原生适配器，收到该账号本轮的文字回复后才完成任务。[云端部署与登录说明](deploy/native-botark/README.md)
 
 已有桌面部署可以通过 BotArk「移动同步」配对，连接地址由 `BRIDGE_BOTARK_URL` 指定，默认为 `http://127.0.0.1:19472`。切换到云端模式时，请从云端重新选择账号。旧通道保留原来的项目关系与任务记录。已有 dots-bridge 订阅也可以在「模型 API → ChatGPT Dot · dots-bridge」接入。[BotArk 项目说明](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md)

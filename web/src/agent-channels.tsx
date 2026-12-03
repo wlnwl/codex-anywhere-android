@@ -5,17 +5,26 @@ import { t } from './i18n';
 
 export type Channel = {
   id: string; name: string; provider: AgentProvider; model: string; models?: string[]; baseUrl: string; enabled: boolean;
-  botArkMode?: BotArkMode;
+  botArkMode?: BotArkMode; botArkNode?: BotArkNode;
 };
 export type BotArkMode = 'cloud' | 'desktop';
+export type BotArkNode = 'windows' | 'cloud';
+export type BotArkNodes = Partial<Record<BotArkNode, string>>;
+export function botArkNodeName(node: BotArkNode, nodes?: BotArkNodes) {
+  return nodes?.[node] || (node === 'windows' ? t('Windows 本机', 'Windows PC') : t('云端', 'Cloud'));
+}
+export function channelDisplayName(channel: Channel, nodes?: BotArkNodes) {
+  const node = channel.botArkNode ?? (channel.botArkMode === 'cloud' ? 'cloud' : undefined);
+  return node ? channel.name + ' · ' + botArkNodeName(node, nodes) : channel.name;
+}
 export function historicalChannel(channel: Channel, mode: BotArkMode) {
-  return isBotArkProvider(channel.provider) && (channel.botArkMode ?? 'desktop') !== mode;
+  return isBotArkProvider(channel.provider) && (channel.botArkNode ? 'cloud' : channel.botArkMode ?? 'desktop') !== mode;
 }
 type Request = <T>(action: string, payload: Record<string, unknown>) => Promise<T>;
 type ChannelProject = Pick<CollabProject, 'id' | 'name' | 'members'>;
 
-export function AgentChannelsPanel({ channels, project, request, online, refresh, botArkMode, initialOpen = false }: {
-  channels: Channel[]; project?: ChannelProject; request: Request; online: boolean; refresh: () => void; botArkMode: BotArkMode; initialOpen?: boolean;
+export function AgentChannelsPanel({ channels, project, request, online, refresh, botArkMode, botArkNodes, initialOpen = false }: {
+  channels: Channel[]; project?: ChannelProject; request: Request; online: boolean; refresh: () => void; botArkMode: BotArkMode; botArkNodes?: BotArkNodes; initialOpen?: boolean;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [editing, setEditing] = useState(initialOpen ? 'new' : '');
@@ -83,7 +92,7 @@ export function AgentChannelsPanel({ channels, project, request, online, refresh
       const modelCount = c.models?.length ?? 1;
       const historical = historicalChannel(c, botArkMode);
       return <li key={c.id}>
-        <div><strong>{c.name}</strong><span className="collab-meta" title={c.id}>{t('通道 ID', 'Channel ID')} {route}</span>
+        <div><strong>{channelDisplayName(c, botArkNodes)}</strong><span className="collab-meta" title={c.id}>{t('通道 ID', 'Channel ID')} {route}</span>
           <span className="collab-meta">{agentProviders[c.provider].label} · {c.model} · {t(`${modelCount} 个模型`, `${modelCount} ${modelCount === 1 ? 'model' : 'models'}`)} · {historical ? t('历史通道 · 仅供查看', 'Historical channel · view only') : c.enabled ? t('已启用', 'Enabled') : t('已暂停', 'Paused')}</span>
           {project && joined && <span className="collab-meta">{t(`已加入“${project.name}”`, `Joined ${project.name}`)}</span>}</div>
         <div className="collab-channel-actions">

@@ -118,7 +118,44 @@ test('cloud assistant directory distinguishes readiness and account state, uses 
     assert.match(offlineRow.textContent!, /离线/);
     assert.ok(offlineRow.querySelector('button')?.disabled);
     await act(async () => button('保存助手').click());
-    assert.deepEqual(imports, [{ platform: 'dot', botId: 'bot', accountId: 'cloud-account' }]);
+    assert.deepEqual(imports, [{ node: 'cloud', platform: 'dot', botId: 'bot', accountId: 'cloud-account' }]);
+    const nodes = { windows: 'DESKTOP-17', cloud: 'xjpvps' };
+    const reads: string[] = [];
+    const joins: string[] = [];
+    let finishFirstWindowsRead!: (value: typeof directory) => void;
+    const doubleDirectory = async <T,>(action: string, payload: Record<string, unknown>) => {
+      if (action === 'agent.botark.refresh') {
+        reads.push(String(payload.node));
+        if (reads.length === 1) return new Promise<typeof directory>(resolve => { finishFirstWindowsRead = resolve; }) as Promise<T>;
+        return { ready: true, bots: [bot] } as T;
+      }
+      if (action === 'collab.configureMember') {
+        joins.push(String(payload.deviceId));
+        return {} as T;
+      }
+      assert.equal(action, 'agent.botark.import');
+      assert.deepEqual(payload, { node: reads.at(-1), platform: bot.platform, botId: bot.id, accountId: bot.accountId });
+      return { channel: { id: 'api:' + payload.node } } as T;
+    };
+    await act(async () => root.render(createElement(BotArkPanel, {
+      key: 'dual', mode: 'cloud', nodes, channels: [old], online: true, request: doubleDirectory, refresh() {},
+      project: { id: 'p', name: 'Team', members: [], tasks: [], createdAt: 0, context: '' },
+    })));
+    const select = document.querySelector('select')!;
+    const choose = (id: string) => act(async () => {
+      select.querySelector(`option[value="${id}"]`)!.selected = true;
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.deepEqual(reads, ['windows']);
+    assert.match(select.textContent!, /DESKTOP-17.*xjpvps/);
+    await choose('cloud');
+    await act(async () => finishFirstWindowsRead({ ready: true, bots: [{ ...bot, name: 'Stale Windows bot' }] }));
+    assert.doesNotMatch(document.body.textContent!, /Stale Windows bot/);
+    await act(async () => button('加入「Team」').click());
+    await choose('windows');
+    await act(async () => button('加入「Team」').click());
+    assert.deepEqual(reads, ['windows', 'cloud', 'windows']);
+    assert.deepEqual(joins, ['api:cloud', 'api:windows']);
     await act(async () => root.render(createElement(BotArkPanel, { key: 'desktop', mode: 'desktop', channels: [], online: true, refresh() {}, request })));
     assert.ok(document.querySelector('input[name=pairUri]'));
     assert.doesNotMatch(document.body.textContent!, /读取云端助手/);
