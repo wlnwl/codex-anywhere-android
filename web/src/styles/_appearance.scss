@@ -66,20 +66,42 @@ $day-colors: ();
 }
 
 @mixin day-colors {
+  :root[data-theme='night'],
+  :root:not([data-theme]) {
+    --appearance-text: #f1f5f9;
+    --appearance-muted: #94a3b8;
+    --appearance-border: rgba(255, 255, 255, .09);
+    --appearance-surface: #111622;
+    --appearance-card: #131826;
+    --appearance-field: #0a0d14;
+    --appearance-card-shadow: 0 14px 36px rgba(0, 0, 0, .28);
+    --appearance-control: #182032;
+    --appearance-control-hover: #212c44;
+    --appearance-accent: #818cf8;
+    --appearance-positive: #34d399;
+    --appearance-positive-surface: rgba(16, 185, 129, .14);
+    --appearance-error: #fb7185;
+    --appearance-warning: #fbbf24;
+    --muted: #94a3b8;
+  }
+
   :root[data-theme='day'] {
     color-scheme: light;
-    --appearance-text: #25334a;
-    --appearance-muted: #55647c;
-    --appearance-border: #cbd7e8;
-    --appearance-surface: #f4f7fc;
-    --appearance-field: #fff;
-    --appearance-control: #e6efff;
-    --appearance-control-hover: #d7e6ff;
-    --appearance-accent: #294e88;
-    --appearance-positive: #236045;
-    --appearance-positive-surface: #e6f4eb;
-    --appearance-error: #963a35;
-    --muted: #55647c;
+    --appearance-text: #0f172a;
+    --appearance-muted: #526077;
+    --appearance-border: rgba(15, 23, 42, .11);
+    --appearance-surface: #f6f8fc;
+    --appearance-card: #ffffff;
+    --appearance-field: #ffffff;
+    --appearance-card-shadow: 0 10px 28px rgba(15, 23, 42, .07);
+    --appearance-control: #eef2ff;
+    --appearance-control-hover: #e0e7ff;
+    --appearance-accent: #4f46e5;
+    --appearance-positive: #059669;
+    --appearance-positive-surface: #ecfdf5;
+    --appearance-error: #dc2626;
+    --appearance-warning: #d97706;
+    --muted: #526077;
     @each $pair, $name in $day-colors {
       #{$name}: #{list.nth($pair, 2)};
     }

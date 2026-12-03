@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.8.2`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
+AI Anywhere 基于 MIT 许可的 Codex Anywhere 上游项目（[查看上游项目](https://github.com/gaotong132/codex-anywhere)），现已同时支持 **Codex** 与 **Antigravity（`agy acp`）**，提供独立的 **AI Anywhere Android `0.8.3`** 客户端（包名 `local.ai.anywhere`）及网页端／Android Codex 账号管理。下文部分核心特性与中继文档沿用上游 v0.4.5 基线。
 
-[安卓版配置、新功能与构建说明（`AIAnywhere-0.8.2.apk`）](mobile-android/README.md) · [部署指南](docs/deployment.zh-CN.md)
+[安卓版配置、新功能与构建说明（`AIAnywhere-0.8.3.apk`）](mobile-android/README.md) · [GitHub APK 下载](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.8.3) · [部署指南](docs/deployment.zh-CN.md)
 
 文档对应 **v0.4.5（2026-10-22）** · [发布与升级](docs/release-0.4.5.zh-CN.md) · [文档索引](docs/README.zh-CN.md)
 
@@ -105,7 +105,7 @@ Git 项目请配置到仓库根目录。「自动」在有提交的 Git 仓库�
 
 账号管理需要使用本仓库的连接器，以及支持账号和设备码接口的 Codex 版本。
 
-`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.8.2.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次打开后即可使用团队账号登录。
+`0.7.0` 起 Android 客户端采用独立包名 `local.ai.anywhere`（应用名称 **AI Anywhere**，产物 `AIAnywhere-0.8.3.apk`），可与原版 **Codex Anywhere**（`local.codex.anywhere`）在同一部手机并存安装，首次打开后即可使用团队账号登录。
 
 ## 功能与亮点
 

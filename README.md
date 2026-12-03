@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-AI Anywhere builds on the MIT-licensed Codex Anywhere upstream project ([Upstream project](https://github.com/gaotong132/codex-anywhere)), adding **Antigravity (`agy acp`)** backend support alongside **Codex**, a standalone **AI Anywhere Android `0.8.2`** app (`local.ai.anywhere`), and Codex account controls. The upstream Web and relay documentation below corresponds to v0.4.5.
+AI Anywhere builds on the MIT-licensed Codex Anywhere upstream project ([Upstream project](https://github.com/gaotong132/codex-anywhere)), adding **Antigravity (`agy acp`)** backend support alongside **Codex**, a standalone **AI Anywhere Android `0.8.3`** app (`local.ai.anywhere`), and Codex account controls. The upstream Web and relay documentation below corresponds to v0.4.5.
 
-[Android setup and build (`AIAnywhere-0.8.2.apk`)](mobile-android/README.md) · [Deployment guide](docs/deployment.md)
+[Android setup and build (`AIAnywhere-0.8.3.apk`)](mobile-android/README.md) · [GitHub APK Releases](https://github.com/wlnwl/codex-anywhere-android/releases/tag/android-v0.8.3) · [Deployment guide](docs/deployment.md)
 
 Documentation for **v0.4.5 (2026-10-22)** · [Release and upgrade](docs/release-0.4.5.md) · [Documentation index](docs/README.md)
 
@@ -102,7 +102,7 @@ Open **More actions → Appearance** on Android, or use the sun and moon switch 
 
 Account management requires the connector from this repository and a Codex version that supports the account and device-code APIs.
 
-AI Anywhere `0.8.2` uses the independent Android package ID `local.ai.anywhere` (`AI Anywhere` / `AIAnywhere-0.8.2.apk`), so it installs alongside older `Codex Anywhere` (`local.codex.anywhere`) builds without overwriting them and signs in to your team independently.
+AI Anywhere `0.8.3` uses the independent Android package ID `local.ai.anywhere` (`AI Anywhere` / `AIAnywhere-0.8.3.apk`), so it installs alongside older `Codex Anywhere` (`local.codex.anywhere`) builds without overwriting them and signs in to your team independently.
 
 ## What it does
 

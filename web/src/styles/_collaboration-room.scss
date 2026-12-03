@@ -1,5 +1,5 @@
 .workspace-page.collab-board {
-  --room-key: var(--appearance-accent, #a5c6ff);
+  --room-key: var(--appearance-accent, #818cf8);
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -9,13 +9,17 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  background: var(--appearance-surface, #101723);
+  background:
+    radial-gradient(ellipse 760px 320px at 18% -80px, rgba(99, 102, 241, .14), transparent 65%),
+    radial-gradient(ellipse 640px 280px at 86% -40px, rgba(56, 189, 248, .09), transparent 65%),
+    var(--appearance-surface, #0b0e16);
   overflow: hidden;
 }
 .workspace-page .collab-head {
   display: block;
   padding: max(0px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
   background: var(--workspace-field);
+  backdrop-filter: blur(20px) saturate(140%);
 }
 .workspace-head-inner, .workspace-brand, .workspace-back, .workspace-tabs,
 .room-heading, .room-heading > div, .room-actions, .room-byline, .room-people-title, .room-person small { display: flex; align-items: center; }
@@ -36,9 +40,11 @@
 .workspace-page .workspace-tabs button[aria-current] { border-bottom: 2px solid var(--room-key); color: var(--room-key); }
 .workspace-tabs button span { margin-inline-start: 6px; font-size: 11px; }
 .project-room {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 25%); min-width: 0;
-  border: 1px solid var(--workspace-border); border-radius: 14px;
-  background: var(--workspace-field); overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 25%); min-width: 0;
+  border: 1px solid var(--workspace-border); border-radius: 16px;
+  background: var(--workspace-field);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .06);
+  overflow: hidden;
 }
 .room-conversation { display: flex; flex-direction: column; min-width: 0; }
 .room-heading { padding: 13px 18px; border-bottom: 1px solid var(--workspace-border); justify-content: space-between; }
@@ -69,7 +75,12 @@
 .room-byline time, .room-role { font-size: 11px; color: var(--workspace-muted); }
 .room-response { margin: 12px 0 0 14px; padding: 4px 0 3px 16px; border-inline-start: 2px solid var(--workspace-border); }
 .workspace-page .room-assign { margin-inline-start: auto; min-height: 26px; padding: 2px 4px; font-size: 11px; border: 0; background: transparent; color: var(--room-key); }
-.room-composer { margin: 2px 14px 14px; padding: 9px; border: 1px solid var(--workspace-border); border-radius: 12px; background: var(--workspace-surface); }
+.room-composer {
+  margin: 4px 14px 14px; padding: 10px 12px;
+  border: 1px solid var(--workspace-border); border-radius: 15px;
+  background: var(--workspace-surface);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
 .workspace-page .room-composer textarea { background: none; border: 0; resize: vertical; padding: 4px 6px; font-size: 14px; line-height: 1.5; max-height: 220px; }
 .room-actions { justify-content: flex-start; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
 .workspace-page .room-actions button { font-size: 12px; min-height: 32px; }
@@ -109,7 +120,7 @@
 .room-person strong { overflow-wrap: anywhere; font-size: 12px; }
 .room-person small { flex-wrap: wrap; gap: 5px; color: var(--workspace-muted); font-size: 11px; font-weight: 400; }
 .room-person i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--workspace-muted); }
-.room-person i.online { background: var(--appearance-positive, #75d6a1); }
+.room-person i.online { background: var(--appearance-positive, #10b981); box-shadow: 0 0 8px rgba(16, 185, 129, .55); }
 .room-show-people { display: none; }
 @media (max-width: 740px) {
   .workspace-page .collab-head { padding-inline: 12px; }
@@ -135,7 +146,8 @@
 .room-post .code-file-preview > pre { margin: 0; border: 0; border-radius: 0; }
 
 .publication-form, .publication-card {
-  min-width: 0; border: 1px solid var(--workspace-border); border-radius: 12px; background: var(--workspace-surface);
+  min-width: 0; border: 1px solid var(--workspace-border); border-radius: 15px; background: var(--workspace-surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
 }
 .publication-form { margin: 2px 14px 14px; padding: 14px; }
 .publication-form textarea { box-sizing: border-box; }

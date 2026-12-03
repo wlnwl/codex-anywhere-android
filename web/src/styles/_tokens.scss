@@ -1,11 +1,17 @@
 @use 'appearance';
 
-$page-bg: appearance.pair(#080b12, #f4f7fc);
-$panel-divider: appearance.pair(#202735, #d6dfec);
+$page-bg: appearance.pair(#090b10, #f6f8fc);
+$panel-divider: appearance.pair(rgba(255, 255, 255, .08), rgba(15, 23, 42, .09));
+$glass-border: appearance.pair(rgba(255, 255, 255, .09), rgba(15, 23, 42, .1));
+$glass-border-strong: appearance.pair(rgba(255, 255, 255, .15), rgba(15, 23, 42, .16));
+$glass-highlight: appearance.pair(rgba(255, 255, 255, .09), rgba(255, 255, 255, .85));
 $content-width: 860px;
 $mobile-breakpoint: 760px;
-$success: #39c979;
-$focus: #4f82ec;
+$success: #10b981;
+$focus: #6366f1;
+$accent-start: #6366f1;
+$accent-end: #4f46e5;
+$accent-cyan: #38bdf8;
 
 @mixin truncate {
   overflow: hidden;

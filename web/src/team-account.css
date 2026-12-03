@@ -4,10 +4,10 @@
 .team-fields small, .team-row small { color: var(--appearance-muted, #94a4bd); }
 .team-login-card .team-fields { text-align: start; }
 .team-message { overflow-wrap: anywhere; color: var(--appearance-warning, #e4a786); }
-.team-dialog { width: min(480px, calc(100vw - 26px)); max-height: 88dvh; padding: 0; margin: auto; box-sizing: border-box; border: 1px solid var(--appearance-border, #344155); border-radius: 16px; color: var(--appearance-text, #e8effa); background: var(--appearance-surface, #111a29); }
+.team-dialog { width: min(480px, calc(100vw - 26px)); max-height: 88dvh; padding: 0; margin: auto; box-sizing: border-box; border: 1px solid var(--appearance-border, rgba(255, 255, 255, .12)); border-radius: 20px; color: var(--appearance-text, #f1f5f9); background: var(--appearance-surface, #111622); box-shadow: 0 32px 96px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255, 255, 255, .08); }
 .team-dialog[open] { display: flex; flex-direction: column; }
-.team-dialog::backdrop { background: #040915bb; }
-.team-dialog header { display: flex; align-items: center; justify-content: space-between; padding: 13px 18px; border-bottom: 1px solid var(--appearance-border, #344155); }
+.team-dialog::backdrop { background: rgba(4, 6, 12, .74); backdrop-filter: blur(12px); }
+.team-dialog header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--appearance-border, rgba(255, 255, 255, .09)); }
 .team-dialog h2, .team-dialog h3, .team-dialog p { margin: 0; }
 .team-dialog h2 { font-size: 19px; }
 .team-dialog h3 { font-size: 16px; }

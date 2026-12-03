@@ -1,22 +1,25 @@
 @use 'appearance';
 @use 'interaction';
+@use 'tokens' as *;
 
 .session-notice {
   flex: 0 0 auto;
   min-width: 0;
   margin: 0 max(18px, calc((100% - 860px) / 2)) 8px;
-  padding: 10px 12px;
-  border: 1px solid appearance.line(#303849);
-  border-radius: 14px;
-  background: appearance.surface(#131a25);
-  color: appearance.text(#e3e9f2);
+  padding: 12px 14px;
+  border: 1px solid $glass-border-strong;
+  border-radius: 15px;
+  background: appearance.pair(rgba(17, 22, 34, .9), rgba(255, 255, 255, .94));
+  backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: 0 12px 30px appearance.shadow(rgba(0, 0, 0, .24)), inset 0 1px 0 $glass-highlight;
+  color: appearance.text(#f1f5f9);
   font-size: 12px;
 
   svg { width: 18px; height: 18px; flex: 0 0 auto; }
-  button { flex: 0 0 auto; min-height: 44px; border-radius: 9px; font-size: 12px; }
+  button { flex: 0 0 auto; min-height: 44px; border-radius: 10px; font-size: 12px; }
 }
 .session-notice-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.session-notice-icon { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; border-radius: 10px; color: appearance.text(#e7ba75); background: appearance.surface(#30291f); }
+.session-notice-icon { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; color: appearance.text(#fbbf24); background: appearance.pair(rgba(245, 158, 11, .16), #fef3c7); }
 .session-notice-copy { min-width: 0; flex: 1; }
 .session-notice-copy strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .session-notice-copy p { margin: 2px 0 0; color: appearance.text(#98a5b8); font-size: 12px; line-height: 1.5; }
@@ -27,13 +30,13 @@
 .session-notice-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .session-notice-actions button { padding: 0 13px; border: 1px solid appearance.line(#344054); background: transparent; color: appearance.text(#b3bfd1); }
 .session-notice-actions button { @include interaction.hover(':not(:disabled)') { background: appearance.surface(#202b3b); color: appearance.text(#edf3fc); } }
-.session-notice-actions .notice-primary { border-color: appearance.line(#395b89); background: appearance.surface(#203b60); color: appearance.text(#d9eaff); }
-.session-notice-actions .notice-primary { @include interaction.hover(':not(:disabled)') { border-color: appearance.line(#5684c3); background: appearance.surface(#2a4b76); } }
+.session-notice-actions .notice-primary { border-color: rgba(129, 140, 248, .5); background: linear-gradient(135deg, $accent-start, $accent-end); color: #fff; font-weight: 600; box-shadow: 0 4px 14px appearance.shadow(rgba(99, 102, 241, .35)); }
+.session-notice-actions .notice-primary { @include interaction.hover(':not(:disabled)') { filter: brightness(1.08); } }
 .session-notice-summary { max-height: clamp(64px, 15dvh, 140px); overflow: auto; margin: 10px 0 0; padding: 10px; border-radius: 8px; background: appearance.surface(#0d131d); color: appearance.text(#c9d2e0); font-size: 12px; line-height: 1.5; }
 .session-notice-error { margin: 8px 0 0; color: appearance.text(#efacb2); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; max-height: 80px; overflow-y: auto; }
 .archived-notice { padding: 6px 8px 6px 12px; }
 .archived-notice .session-notice-head { gap: 8px; }
-.archived-notice .session-notice-icon { color: appearance.text(#88c5a5); background: appearance.surface(#1c302c); }
+.archived-notice .session-notice-icon { color: appearance.text(#34d399); background: appearance.pair(rgba(16, 185, 129, .16), #ecfdf5); }
 .archived-notice .session-notice-copy strong { font-size: 12px; }
 .archived-notice-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .session-notice .notice-restore { padding: 0 10px; border: 0; background: transparent; color: appearance.text(#9ec4fa); font-weight: 600; }
