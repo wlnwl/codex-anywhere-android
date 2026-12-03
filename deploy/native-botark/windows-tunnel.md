@@ -29,6 +29,8 @@ The relay's SSH daemon restricts `aianywhere-botark-windows` to remote forwardin
 
 ## Verify and stop
 
+The Windows client and its dedicated server-side SSH session both send keepalives after 20 seconds of silence. Three unanswered keepalives cause the disconnected session to release its listening port so the Windows supervisor can reconnect.
+
 On the relay, check the bound address and query the Windows assistant catalog:
 
 ```sh
