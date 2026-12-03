@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CollabMember, CollabProject } from '../../src/shared/collaboration';
 import { CollaborationRoom } from './collaboration-room';
 import { CollaborationFiles } from './collaboration-files';
-import { AgentChannelsPanel, type Channel } from './agent-channels';
+import { AgentChannelsPanel, historicalChannel, type BotArkMode, type Channel } from './agent-channels';
 import { BotArkPanel } from './botark-panel';
 import { isBotArkProvider } from '../../src/shared/agent-providers';
 import { LocalAgentPanel, WorkerForm } from './local-agent-panel';
@@ -41,6 +41,7 @@ function errorLabel(err: unknown) {
 export default function CollaborationBoard({ request, revision, relayOnline, deviceIds, onlineIds, labels, onClose, view, setView, isOwner }: BoardProps) {
   const [projects, setProjects] = useState<CollabProject[] | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [botArkMode, setBotArkMode] = useState<BotArkMode>('desktop');
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [canManageChannels, setCanManageChannels] = useState(false);
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(window.location?.search).get('project') || '');
@@ -70,9 +71,10 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
   useEffect(() => {
     if (!relayOnline) return;
     let current = true;
-    request<{ projects: CollabProject[]; agentCatalog?: CatalogEntry[]; channels?: Channel[]; canManageChannels?: boolean }>('collab.list', {}).then(response => {
+    request<{ projects: CollabProject[]; agentCatalog?: CatalogEntry[]; channels?: Channel[]; botArkMode?: BotArkMode; canManageChannels?: boolean }>('collab.list', {}).then(response => {
       if (current) {
         setProjects(response.projects); setChannels(response.channels ?? []);
+        setBotArkMode(response.botArkMode ?? 'desktop');
         setCatalog(response.agentCatalog ?? []);
         setCanManageChannels(response.canManageChannels === true); setReadError('');
       }
@@ -147,9 +149,9 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
           <button type="button" disabled={busy} onClick={() => { setCreating(value => !value); setWriteError(''); }}>{creating ? t('取消', 'Cancel') : t('新建项目', 'New project')}</button>
         </div>}
         {view === 'api' && canManageChannels && <AgentChannelsPanel key={view + (creating ? 'new-project' : project?.id ?? '')}
-          channels={channels} project={creating ? undefined : project} initialOpen={view === 'api'}
+          channels={channels} botArkMode={botArkMode} project={creating ? undefined : project} initialOpen={view === 'api'}
           request={request} online={relayOnline} refresh={() => setRefresh(value => value + 1)} />}
-        {view === 'botark' && (canManageChannels ? <BotArkPanel project={project} channels={channels} request={request} online={relayOnline}
+        {view === 'botark' && (canManageChannels ? <BotArkPanel key={botArkMode} mode={botArkMode} project={creating ? undefined : project} channels={channels} request={request} online={relayOnline}
           refresh={() => setRefresh(v => v + 1)} /> : <p>{t('请由团队管理员连接个人助手。', 'A team owner can connect personal assistants.')}</p>)}
         {view === 'local' && <LocalAgentPanel request={request} isOwner={isOwner} online={relayOnline}
           onApproved={id => {setSelectedWorker(id); setRefresh(value => value + 1);}} />}
@@ -173,15 +175,15 @@ export default function CollaborationBoard({ request, revision, relayOnline, dev
             </section>
           : view === 'board' && <ProjectWorkspace key={project.id} project={project} deviceIds={deviceIds} onlineIds={onlineIds}
               labels={labels} busy={busy} commit={commit} request={request} revision={revision}
-              channels={channels} catalog={catalog} canManageChannels={canManageChannels} connectAgent={() => setView('local')} connectPersonal={() => setView('botark')} refresh={() => setRefresh(value => value + 1)} />}
+              channels={channels} botArkMode={botArkMode} catalog={catalog} canManageChannels={canManageChannels} connectAgent={() => setView('local')} connectPersonal={() => setView('botark')} refresh={() => setRefresh(value => value + 1)} />}
       </>}
     </div>
   </main>;
 }
 
-function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, catalog, canManageChannels, refresh, connectAgent, connectPersonal }: Devices & {
+function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit, request, revision, channels, botArkMode, catalog, canManageChannels, refresh, connectAgent, connectPersonal }: Devices & {
   project: CollabProject; busy: boolean; commit: Commit; request: Request; revision: number;
-  channels: Channel[]; catalog: CatalogEntry[]; canManageChannels: boolean; refresh: () => void; connectAgent: () => void; connectPersonal: () => void;
+  channels: Channel[]; botArkMode: BotArkMode; catalog: CatalogEntry[]; canManageChannels: boolean; refresh: () => void; connectAgent: () => void; connectPersonal: () => void;
 }) {
   const [tab, setTab] = useState<'room' | 'tasks' | 'settings'>('room');
   const [taskDraft, setTaskDraft] = useState<{ text: string; target?: string }>();
@@ -194,7 +196,11 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const lastSubmission = useRef({ signature: '', id: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [selectedWorker, setSelectedWorker] = useState('');
-  const enabledMembers = project.members.filter(item => item.enabled);
+  const availableMembers = project.members.filter(member => {
+    const channel = channels.find(c => c.id === member.deviceId);
+    return !channel || (channel.enabled && !historicalChannel(channel, botArkMode));
+  });
+  const enabledMembers = availableMembers.filter(item => item.enabled);
   const searchAgents = catalog.filter(agent => agent.webSearch && enabledMembers.some(member => member.deviceId === agent.id));
   const canSearch = (targetId ? searchAgents.some(agent => agent.id === targetId) : searchAgents.some(agent => !agent.id.startsWith('api:'))) &&
     (!parallel || (contributors.length >= 2 && contributors.every(id => searchAgents.some(agent => agent.id === id))));
@@ -209,8 +215,9 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
   const availability = (id: string) => {
     const channel = channels.find(c => c.id === id);
     if (!channel) return onlineIds.includes(id) ? t('在线', 'Online') : t('离线', 'Offline');
+    if (historicalChannel(channel, botArkMode)) return t('历史通道 · 当前模式不可用', 'Historical channel · unavailable in this mode');
     if (!channel.enabled) return t('通道已暂停', 'Channel paused');
-    if (isBotArkProvider(channel.provider)) return t('已绑定 BotArk 账号', 'BotArk account linked');
+    if (isBotArkProvider(channel.provider)) return botArkMode === 'cloud' ? t('已绑定云端账号', 'Cloud account linked') : t('已绑定 BotArk 账号', 'BotArk account linked');
     return channel.provider === 'dot' ? t('已配置事件桥', 'Event bridge configured') : t('API 已启用', 'API enabled');
   };
   const tasks = project.tasks.filter(task => !task.roomMessageId).sort((a, b) => b.createdAt - a.createdAt);
@@ -228,7 +235,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
       workspaceEdits: selectedWorkspaceEdits(data), ...(data.get('webSearch') === 'on' && { webSearch: true }) };
     let updated;
     if (parallel) {
-      const parts = project.members.filter(member => contributors.includes(member.deviceId)).map(member => ({
+      const parts = availableMembers.filter(member => contributors.includes(member.deviceId)).map(member => ({
         deviceId: member.deviceId, scope: String(data.get('scope-' + member.deviceId) || '').trim(),
       }));
       const workflow = { ...payload, parts, expectedOutput: String(data.get('expectedOutput') || '').trim() };
@@ -279,7 +286,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         <option value="parallel">{t('手动并行分工', 'Assign parallel contributors')}</option>
       </select></label>
       {project.members.some(m => m.deviceId.startsWith('api:')) && <p className="collab-help">{t('指派给 API Agent 时，中继会将项目上下文、所选文件和交接结果发送给对应服务商。', 'Assigning an API agent sends project context, selected files and handoffs to its provider.')}</p>}
-      {taskMode === 'plan' ? <CollaborationPlanForm project={project} agents={catalog.filter(c => enabledMembers.some(m => m.deviceId === c.id))}
+      {taskMode === 'plan' ? <CollaborationPlanForm project={{ ...project, members: availableMembers }} agents={catalog.filter(c => enabledMembers.some(m => m.deviceId === c.id))}
         name={name} busy={busy} commit={commit} request={request} revision={revision} /> : <form key={taskDraft ? JSON.stringify(taskDraft) : taskMode} className="collab-fields" onSubmit={submitTask}>
         <label>{t('标题', 'Title')}<input ref={titleField} defaultValue={taskDraft?.text.split(/\r?\n/)[0].slice(0, 160)} name="title" required pattern=".*\S.*" maxLength={160} disabled={busy} /></label>
         <label>{t('任务说明（可选）', 'Instructions (optional)')}<textarea defaultValue={taskDraft?.text.slice(0, 16000)} name="instructions" rows={3} maxLength={16000} disabled={busy}
@@ -291,7 +298,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         </select></label>
         {parallel && <>
           <p className="collab-help">{t('选择 2 至 8 个连接器，为每项分工写明负责的文件或模块。全部完成后，集成 Agent 会收到每份结果和可用补丁。', 'Select 2–8 workers and assign files or modules to each. The integrator receives their results and available patches after all contributors finish.')}</p>
-          {project.members.map(member => <div key={member.deviceId}>
+          {availableMembers.map(member => <div key={member.deviceId}>
             <label className="collab-check"><input type="checkbox" checked={contributors.includes(member.deviceId)}
               disabled={busy || (!contributors.includes(member.deviceId) && contributors.length >= 8)}
               onChange={event => setContributors(event.target.checked ? [...contributors, member.deviceId] : contributors.filter(id => id !== member.deviceId))} />{name(member.deviceId)}</label>
@@ -303,7 +310,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         <CollaborationWebSearch key={String(canSearch)} disabled={busy || !canSearch} />
         <label>{parallel ? t('负责集成和验证', 'Integrate and verify') : t('分配给', 'Assign to')}<select key={String(parallel)} name="target" disabled={busy} required={parallel} value={targetId} onChange={event => setTargetId(event.target.value)}>
           {!parallel && <option value="">{t('下一个空闲的参与设备', 'Next available worker')}</option>}
-          {project.members.map(item => <option key={item.deviceId} value={item.deviceId}>
+          {availableMembers.map(item => <option key={item.deviceId} value={item.deviceId}>
             {name(item.deviceId)} · {availability(item.deviceId)}{!item.enabled && t(' · 已暂停', ' · Paused')}
           </option>)}
         </select></label>
@@ -314,7 +321,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
         <CollaborationFiles key={project.id} projectId={project.id} request={request} revision={revision}
           selected={fileIds} onSelect={setFileIds} language={t('zh-CN', 'en')} />
         {!enabledMembers.length && <p className="collab-help">{t('任务可以先排队。启用设备的自动领取后即可开始执行。', 'You can queue tasks now. Enable auto-claim on a worker to start execution.')}</p>}
-        <button className="collab-primary" disabled={busy || (parallel && project.members.filter(item => contributors.includes(item.deviceId)).length < 2)}>
+        <button className="collab-primary" disabled={busy || (targetId !== '' && !availableMembers.some(item => item.deviceId === targetId)) || (parallel && availableMembers.filter(item => contributors.includes(item.deviceId)).length < 2)}>
           {parallel ? t('启动并行开发与集成', 'Queue contributors and integration') : t('加入任务队列', 'Queue task')}</button>
       </form>}
     </section>
@@ -354,7 +361,7 @@ function ProjectWorkspace({ project, deviceIds, onlineIds, labels, busy, commit,
           commit={commit} selected={selectedWorker} onSelect={setSelectedWorker} />
       </details>
     </section>
-    {canManageChannels && <AgentChannelsPanel channels={channels} project={project} request={request} online={!busy} refresh={refresh} />}
+    {canManageChannels && <AgentChannelsPanel channels={channels} botArkMode={botArkMode} project={project} request={request} online={!busy} refresh={refresh} />}
     <div className="collab-delete">
       {confirmDelete ? <>
         <p>{t(`删除“${project.name}”将永久清除该项目的 ${tasks.length} 项任务、聊天室记录、执行结果、共享文件和设备配置。`,

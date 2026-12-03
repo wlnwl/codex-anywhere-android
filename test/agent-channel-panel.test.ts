@@ -4,6 +4,7 @@ import { parseHTML } from 'linkedom';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AgentChannelsPanel, type Channel } from '../web/src/agent-channels.js';
+import { BotArkPanel } from '../web/src/botark-panel.js';
 
 test('save-and-join retries only membership after a failed join and can reuse the channel in another project', async () => {
   const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
@@ -43,7 +44,7 @@ test('save-and-join retries only membership after a failed join and can reuse th
   }
   function render() {
     root.render(createElement(AgentChannelsPanel, {
-      request, channels, initialOpen: true, refresh: render, online: true,
+      request, channels, botArkMode: 'desktop', initialOpen: true, refresh: render, online: true,
       project: { id: projectId, name: projectId, members: joined.has(projectId) ? [{ deviceId: channel.id, workspace: '', enabled: true }] : [] },
     }));
   }
@@ -75,6 +76,52 @@ test('save-and-join retries only membership after a failed join and can reuse th
     await clickJoin();
     assert.match(document.querySelector('li')!.textContent!, /已加入“Second”/);
     assert.deepEqual(calls, ['agent.save', 'collab.configureMember', 'collab.configureMember', 'collab.configureMember']);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('cloud assistant directory distinguishes readiness and account state, uses the cloud binding and keeps old channels visible', async () => {
+  const { window, document } = parseHTML('<html><body><main id="root"></main></body></html>');
+  Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'https:' } });
+  const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true };
+  const saved = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  const root = createRoot(document.getElementById('root')!);
+  const old: Channel = { id: 'api:old', provider: 'botark-dot', name: 'Old account', model: 'bot', enabled: false, baseUrl: '' };
+  const bot = { id: 'bot', platform: 'dot', accountId: 'cloud-account', accountName: 'Cloud account', name: 'Cloud Dot', status: 'online' };
+  let directory = { ready: false, bots: [] as (typeof bot)[] };
+  const imports: Record<string, unknown>[] = [];
+  const request = async <T,>(action: string, payload: Record<string, unknown>) => {
+    if (action === 'agent.botark.refresh') return directory as T;
+    assert.equal(action, 'agent.botark.import');
+    imports.push(payload);
+    return { channel: { ...old, id: 'api:cloud', botArkMode: 'cloud' } } as T;
+  };
+  const button = (text: string) => [...document.querySelectorAll('button')].find(node => node.textContent === text)!;
+  try {
+    await act(async () => root.render(createElement(BotArkPanel, { mode: 'cloud', channels: [old], online: true, refresh() {}, request })));
+    assert.equal(document.querySelector('input[name=pairUri]'), null);
+    assert.doesNotMatch(document.body.textContent!, /桌面|配对/);
+    assert.match(document.body.textContent!, /正在准备账号目录/);
+    assert.match(document.body.textContent!, /Old account.*历史通道/);
+    directory = { ready: true, bots: [] };
+    await act(async () => button('读取云端助手').click());
+    assert.match(document.body.textContent!, /账号目录已就绪，尚无/);
+    directory.bots = [bot, { ...bot, id: 'offline', name: 'Offline Dot', status: 'offline' }];
+    await act(async () => button('读取云端助手').click());
+    const offlineRow = [...document.querySelectorAll('li')].find(row => row.textContent?.includes('Offline Dot'))!;
+    assert.match(offlineRow.textContent!, /离线/);
+    assert.ok(offlineRow.querySelector('button')?.disabled);
+    await act(async () => button('保存助手').click());
+    assert.deepEqual(imports, [{ platform: 'dot', botId: 'bot', accountId: 'cloud-account' }]);
+    await act(async () => root.render(createElement(BotArkPanel, { key: 'desktop', mode: 'desktop', channels: [], online: true, refresh() {}, request })));
+    assert.ok(document.querySelector('input[name=pairUri]'));
+    assert.doesNotMatch(document.body.textContent!, /读取云端助手/);
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of saved) {

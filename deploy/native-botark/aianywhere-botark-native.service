@@ -1,0 +1,35 @@
+[Unit]
+Description=AI Anywhere native BotArk desktop
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=2
+
+[Service]
+User=aianywhere-botark
+Group=aianywhere-botark
+StateDirectory=aianywhere-botark-native
+StateDirectoryMode=0700
+RuntimeDirectory=aianywhere-botark-native
+RuntimeDirectoryMode=0700
+Environment=HOME=/var/lib/aianywhere-botark-native
+Environment=XDG_RUNTIME_DIR=/run/aianywhere-botark-native
+Environment=BOTARK_NATIVE_TOKEN_FILE=/etc/aianywhere-botark-native/token
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" /usr/bin/dbus-run-session -- /bin/sh /opt/aianywhere-botark-native/current/session.sh
+Restart=on-failure
+RestartSec=15
+Nice=10
+CPUQuota=50%
+MemoryHigh=384M
+MemoryMax=512M
+OOMScoreAdjust=600
+IOSchedulingClass=idle
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

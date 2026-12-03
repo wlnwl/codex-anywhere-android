@@ -36,9 +36,9 @@ Use **Create task** beside a message or reply to choose its assignee and permiss
 
 ### Connect Meta Muse and ChatGPT Dot
 
-Sign in to your assistants in BotArk Desktop and copy the pairing link from Mobile Sync. In AI Anywhere, a team owner opens **Team workspace → Connect another agent → Muse / Dot**, chooses **Find desktop assistants**, and adds the desired account to the project. Members can invite it to the room or assign it tasks. Messages use the selected account's BotArk conversation. The workspace waits for its reply before completing the task.
+For an independent cloud worker, install BotArk on the relay server and sign in to Muse and Dot in its private login window. In **Team workspace → Connect another agent → Muse / Dot**, select the cloud assistant and add its account to the project. Members can invite it to the room or assign it tasks after closing their own computers. AI Anywhere uses BotArk v0.18.0’s native adapters and waits for the text returned by the selected account for that request. [Cloud setup and login](deploy/native-botark/README.md)
 
-The relay reaches BotArk at `http://127.0.0.1:19472` by default. For a remote desktop, forward a private loopback port on the relay to the desktop's Mobile Sync port, or configure an operator-controlled HTTPS endpoint in `BRIDGE_BOTARK_URL`. An existing dots-bridge subscription can also be connected through **Model API → ChatGPT Dot · dots-bridge**, using its application API root, key and event channel. Team members continue signing in with their AI Anywhere accounts. [BotArk](https://github.com/qybaihe/botark)
+Desktop installations can still pair through **BotArk Desktop → Mobile Sync** using `BRIDGE_BOTARK_URL` (default `http://127.0.0.1:19472`). When changing to cloud mode, import each account from the cloud installation. Previous project memberships and task history are preserved under their original channel IDs. An existing dots-bridge subscription is available through **Model API → ChatGPT Dot · dots-bridge**. [BotArk](https://github.com/qybaihe/botark)
 
 ### Automatic plans, claims and Git worktrees
 

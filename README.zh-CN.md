@@ -37,9 +37,9 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。登录后可以在网�
 
 ### 接入 Meta Muse 和 ChatGPT Dot
 
-在 BotArk 桌面登录个人助手，打开「移动同步」，复制配对链接。AI Anywhere 的团队管理员在「协作工作台 → 连接其他 Agent → Muse / Dot」中粘贴链接，点击「读取桌面助手」，再将要使用的账号加入项目。成员可在聊天室邀请它，或在任务表单中选择它为负责人。讨论和任务使用所选账号在 BotArk 中的会话。发送成功后，工作台会等待该轮的文字回复。
+要让助手在个人电脑关机后继续运行，可在中继服务器上部署 BotArk，通过云端的私有登录窗口分别登录 Muse 和 Dot。团队管理员在「协作工作台 → 连接其他 Agent → Muse / Dot」选择云端账号并加入项目，成员就可以在聊天室邀请它，或把任务分配给它。AI Anywhere 调用 BotArk v0.18.0 的原生适配器，收到该账号本轮的文字回复后才完成任务。[云端部署与登录说明](deploy/native-botark/README.md)
 
-中继默认从 `http://127.0.0.1:19472` 连接 BotArk。两端不在同一台电脑时，通过私有隧道把中继回环端口转发到桌面「移动同步」显示的端口，或设置 `BRIDGE_BOTARK_URL` 为管理员控制的 HTTPS 入口。另有已订阅的 dots-bridge 时，可在「模型 API」中选「ChatGPT Dot · dots-bridge」，输入真实桥地址、应用密钥和事件频道。工作台继续使用团队账号密码登录。[BotArk 项目与平台说明](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md)
+已有桌面部署可以通过 BotArk「移动同步」配对，连接地址由 `BRIDGE_BOTARK_URL` 指定，默认为 `http://127.0.0.1:19472`。切换到云端模式时，请从云端重新选择账号。旧通道保留原来的项目关系与任务记录。已有 dots-bridge 订阅也可以在「模型 API → ChatGPT Dot · dots-bridge」接入。[BotArk 项目说明](https://github.com/qybaihe/botark/blob/main/docs/readme/README_zh.md)
 
 ### 自动认领、任务依赖与 Git worktree
 

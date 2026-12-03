@@ -437,6 +437,9 @@ export class CollaborationBoard {
         }
         project.tasks.push(task);
       }
+      if (project.tasks.slice(firstTask).some(added => added.targetDeviceId?.startsWith('api:') && !identityForRoute(added.targetDeviceId))) {
+        throw new Error('collab_unknown_target');
+      }
       if (webSearch) {
         const capable = agents.filter(agent => agent.webSearch && project.members.some(member => member.enabled && member.deviceId === agent.id));
         for (const added of project.tasks.slice(firstTask)) {
@@ -456,6 +459,7 @@ export class CollaborationBoard {
     } else if (action === 'collab.retryTask') {
       const task = getTask(project, payload.taskId);
       if (task.status !== 'failed') throw new Error('collab_task_not_failed');
+      if (task.targetDeviceId?.startsWith('api:') && !identityForRoute(task.targetDeviceId)) throw new Error('collab_unknown_target');
       if (task.reviewOfTaskId || project.tasks.some(review => review.reviewOfTaskId === task.id &&
           (review.status === 'queued' || review.status === 'running'))) throw new Error('collab_review_pending');
       this.resolveFiles(project.id, task.fileIds);

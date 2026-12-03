@@ -1,4 +1,5 @@
 import { pairBotArk, refreshBotArk, type BotArkPairing } from './botark-pairing.js';
+import { botArkMode } from './botark-native.js';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -139,8 +140,11 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     return [...native, ...remote];
   }
   function approvedIdentityForRoute(route: string) {
-    return route.startsWith('api:') ? channels?.get(route)?.id :
-      deviceRegistry.listApproved().find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id;
+    if (route.startsWith('api:')) {
+      const channel = channels?.get(route);
+      return channel?.botArkMode && channel.botArkMode !== botArkMode() ? undefined : channel?.id;
+    }
+    return deviceRegistry.listApproved().find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id;
   }
   function clientAuthorized(socket: AliveWebSocket) {
     const meta = socketMeta.get(socket);
@@ -385,27 +389,38 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                 changed = true;
               }
             } else if (action === 'collab.list') {
-              data = { ...board.list(), agentCatalog: agentCatalog(), ...(channels ? { channels: channels.list(), canManageChannels: meta.account?.role === 'owner' } : {}) };
+              data = { ...board.list(), agentCatalog: agentCatalog(), botArkMode: botArkMode(), ...(channels ? { channels: channels.list(), canManageChannels: meta.account?.role === 'owner' } : {}) };
             } else if (typeof action === 'string' && action.startsWith('agent.')) {
               if (!channels || meta.account?.role !== 'owner') throw new Error('account_forbidden');
               const id = String(payload.id || '');
               if (testingChannels.has(id) || apiWorkers?.busy(id)) throw new Error('agent_channel_busy');
               if (action === 'agent.botark.pair') {
+                if (botArkMode() === 'cloud') throw new Error('botark_cloud_pairing_unavailable');
                 const pairing = await pairBotArk(payload.token, payload.fp);
                 channels.saveDesktop(pairing);
                 botArkPairings.set(socket, pairing);
                 data = { bots: pairing.bots };
               } else if (action === 'agent.botark.refresh') {
-                const pairing = channels.pairedDesktop();
-                if (!pairing) throw new Error('botark_pairing_required');
-                data = { bots: await refreshBotArk(pairing) };
-                botArkPairings.set(socket, pairing);
+                if (botArkMode() === 'cloud') {
+                  data = await channels.nativeAssistants();
+                } else {
+                  const pairing = channels.pairedDesktop();
+                  if (!pairing) throw new Error('botark_pairing_required');
+                  data = { bots: await refreshBotArk(pairing) };
+                  botArkPairings.set(socket, pairing);
+                }
               } else if (action === 'agent.botark.import') {
-                const pairing = botArkPairings.get(socket);
-                if (!pairing || pairing.expires < Date.now()) throw new Error('botark_pairing_expired');
-                const bot = pairing.bots.find(b => b.id === payload.botId && b.accountId === payload.accountId);
+                const source = botArkMode() === 'cloud' ? 'cloud' : botArkPairings.get(socket);
+                if (!source || (source !== 'cloud' && source.expires < Date.now())) throw new Error('botark_pairing_expired');
+                const directory = source === 'cloud' ? await channels.nativeAssistants() : { ready: true, bots: source.bots };
+                if (!directory.ready) throw new Error('botark_cloud_not_ready');
+                const bot = directory.bots.find(b => b.id === payload.botId && b.accountId === payload.accountId &&
+                  (source !== 'cloud' || b.platform === payload.platform));
                 if (!bot) throw new Error('botark_unknown_bot');
-                data = { channel: channels.importBotArk(pairing, bot, channelId => testingChannels.has(channelId) || apiWorkers?.busy(channelId) === true) };
+                if (source === 'cloud' && bot.status !== 'online') {
+                  throw new Error(bot.status === 'busy' ? 'botark_native_busy' : 'botark_native_login_required');
+                }
+                data = { channel: channels.importBotArk(source, bot, channelId => testingChannels.has(channelId) || apiWorkers?.busy(channelId) === true) };
                 changed = true;
               } else if (action === 'agent.save') {
                 data = { channel: channels.save(payload) };

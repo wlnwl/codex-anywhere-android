@@ -135,6 +135,114 @@ test('owner-managed API workers run selected jobs and dependent plan steps throu
 });
 const nextJson = (socket) => once(socket, 'message').then(([data]) => JSON.parse(data.toString()));
 
+function rpc(socket: WebSocket, action: string, payload = {}) {
+  const requestId = crypto.randomUUID();
+  return new Promise<any>(resolve => {
+    const receive = (raw: Buffer) => {
+      const frame = JSON.parse(String(raw));
+      if (frame.type === 'relay.response' && frame.requestId === requestId) {
+        socket.off('message', receive);
+        resolve(frame);
+      }
+    };
+    socket.on('message', receive);
+    socket.send(JSON.stringify({ type: 'relay.request', requestId, action, payload }));
+  });
+}
+
+test('cloud BotArk discovers accounts, isolates desktop history and sends through an owner-imported channel', { timeout: 15_000 }, async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'cloud-botark-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const tokenFile = join(folder, 'host-key');
+  await writeFile(tokenFile, TOKEN);
+  const oldUrl = process.env.BRIDGE_BOTARK_NATIVE_URL, oldFile = process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE;
+  t.after(() => {
+    if (oldUrl === undefined) delete process.env.BRIDGE_BOTARK_NATIVE_URL; else process.env.BRIDGE_BOTARK_NATIVE_URL = oldUrl;
+    if (oldFile === undefined) delete process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE; else process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE = oldFile;
+  });
+  delete process.env.BRIDGE_BOTARK_NATIVE_URL;
+  delete process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE;
+  const bot = { platform: 'meta-muse' as const, id: 'muse', accountId: 'selected', accountName: 'Team account', name: 'Muse', status: 'online' };
+  let ready = false;
+  let signedIn = true;
+  const turns: Record<string, string>[] = [];
+  const channels = new AgentChannels(null, { fetch: async (url, init) => {
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + TOKEN);
+    assert.equal(init?.redirect, 'error');
+    if (url === 'http://127.0.0.1:19473/v1/assistants') return Response.json({ ready, bots: !ready ? [] : [
+      { ...bot, botId: bot.id, sessionId: 'private-platform-session' },
+    ] });
+    assert.equal(url, 'http://127.0.0.1:19473/v1/turns');
+    turns.push(JSON.parse(String(init?.body)));
+    return signedIn ? Response.json({ text: 'Native reply' }) : Response.json({ error: 'botark_native_login_required' }, { status: 409 });
+  } });
+  const legacy = channels.importBotArk({ baseUrl: 'http://127.0.0.1:19472', deviceToken: 'legacy-only', bots: [bot], expires: 0 }, bot);
+  const server = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, agentChannels: channels });
+  t.after(() => server.close());
+  const addr = await server.listen(0, '127.0.0.1');
+  const browser = (identity = createDeviceIdentity()) => authenticateSocket({
+    role: 'client', identity, url: 'ws://127.0.0.1:' + addr.port + '/ws', registry: server.deviceRegistry,
+  });
+  const setup = await browser();
+  assert.equal((await rpc(setup.socket, 'team.bootstrap', { username: 'owner', password: 'fixture owner password' })).ok, true);
+  const owner = (await browser(setup.identity)).socket;
+  const projectId = (await rpc(owner, 'collab.createProject', { name: 'Shared chat' })).data.project.id;
+  assert.equal((await rpc(owner, 'collab.configureMember', { projectId, deviceId: legacy.id, enabled: true })).ok, true);
+  process.env.BRIDGE_BOTARK_NATIVE_URL = 'http://127.0.0.1:19473';
+  process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE = tokenFile;
+  const list = (await rpc(owner, 'collab.list')).data;
+  assert.equal(list.botArkMode, 'cloud');
+  assert.equal(list.channels[0].enabled, false);
+  assert.equal(list.projects[0].members[0].deviceId, legacy.id);
+  assert.equal(list.agentCatalog.some((a: { id: string }) => a.id === legacy.id), false);
+  assert.equal((await rpc(owner, 'agent.test', { id: legacy.id })).error, 'botark_source_mismatch');
+  assert.equal((await rpc(owner, 'collab.addTask', { projectId, targetDeviceId: legacy.id, title: 'Old binding' })).error, 'collab_unknown_target');
+  assert.equal((await rpc(owner, 'agent.botark.pair')).error, 'botark_cloud_pairing_unavailable');
+  assert.deepEqual((await rpc(owner, 'agent.botark.refresh')).data, { ready: false, bots: [] });
+  const selected = { platform: bot.platform, botId: bot.id, accountId: bot.accountId };
+  assert.equal((await rpc(owner, 'agent.botark.import', selected)).error, 'botark_cloud_not_ready');
+  ready = true;
+  assert.deepEqual((await rpc(owner, 'agent.botark.refresh')).data, { ready: true, bots: [bot] });
+  assert.equal((await rpc(owner, 'agent.botark.import', { ...selected, accountId: 'other' })).error, 'botark_unknown_bot');
+  bot.status = 'offline';
+  assert.equal((await rpc(owner, 'agent.botark.import', selected)).error, 'botark_native_login_required');
+  bot.status = 'online';
+  const native = (await rpc(owner, 'agent.botark.import', selected)).data.channel;
+  assert.equal(native.botArkMode, 'cloud');
+  assert.notEqual(native.id, legacy.id);
+  assert.equal((await rpc(owner, 'agent.botark.import', selected)).data.channel.id, native.id);
+  assert.equal((await rpc(owner, 'agent.test', { id: native.id })).ok, true);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(turns[0], { ...selected, requestId: turns[0].requestId, text: 'Reply with OK.' });
+  assert.match(turns[0].requestId, /^[\da-f-]{36}$/);
+  assert.equal((await rpc(owner, 'collab.configureMember', { projectId, deviceId: native.id, enabled: true })).ok, true);
+  const messageId = crypto.randomUUID();
+  assert.equal((await rpc(owner, 'collab.room.send', {
+    projectId, messageId, targetDeviceIds: [native.id], text: 'Check the shared room',
+  })).ok, true);
+  for (;;) {
+    const project = (await rpc(owner, 'collab.list')).data.projects[0];
+    const job = project.tasks.find((row: { roomMessageId?: string }) => row.roomMessageId === messageId);
+    if (job.status === 'completed' || job.status === 'failed') {
+      assert.equal(job.result, 'Native reply');
+      assert.equal(job.deviceId, native.id);
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.match(turns[1].text, /Check the shared room/);
+  assert.notEqual(turns[1].requestId, turns[0].requestId);
+  signedIn = false;
+  assert.equal((await rpc(owner, 'agent.test', { id: native.id })).error, 'botark_native_login_required');
+  process.env.BRIDGE_BOTARK_NATIVE_URL = 'https://example.com';
+  assert.equal((await rpc(owner, 'agent.test', { id: native.id })).error, 'botark_cloud_config_invalid');
+  delete process.env.BRIDGE_BOTARK_NATIVE_URL;
+  assert.equal((await rpc(owner, 'agent.botark.refresh')).error, 'botark_cloud_config_invalid');
+  delete process.env.BRIDGE_BOTARK_NATIVE_TOKEN_FILE;
+  assert.equal((await rpc(owner, 'agent.test', { id: native.id })).error, 'botark_source_mismatch');
+  assert.equal(turns.length, 3);
+});
+
 test('only owners can approve pending signed connectors and reconnect them under their claimed route', { timeout: 15_000 }, async t => {
   const server = createBridgeServer({ connectorToken: TOKEN, requireAccount: true });
   t.after(() => server.close());
@@ -145,21 +253,6 @@ test('only owners can approve pending signed connectors and reconnect them under
     authenticateSocket({ url, registry, role: 'client', identity, preapprove });
   const connect = (deviceId: string, identity = createDeviceIdentity()) =>
     authenticateSocket({ url, registry, role: 'connector', deviceId, identity, token: TOKEN, preapprove: false });
-  let count = 0;
-  function rpc(socket: WebSocket, action: string, payload = {}) {
-    const requestId = String(++count);
-    return new Promise<any>(resolve => {
-      const receive = (raw: Buffer) => {
-        const frame = JSON.parse(String(raw));
-        if (frame.type === 'relay.response' && frame.requestId === requestId) {
-          socket.off('message', receive);
-          resolve(frame);
-        }
-      };
-      socket.on('message', receive);
-      socket.send(JSON.stringify({ type: 'relay.request', requestId, action, payload }));
-    });
-  }
   const sponsor = await client();
   assert.equal((await rpc(sponsor.socket, 'team.bootstrap', { username: 'owner', password: 'fixture owner password' })).ok, true);
   const owner = (await client(sponsor.identity)).socket;

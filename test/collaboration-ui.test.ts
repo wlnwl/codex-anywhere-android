@@ -20,14 +20,15 @@ test('project review selector targets enabled native AGY members and persists th
   const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true });
   const root = createRoot(document.getElementById('root')!);
-  const agents = ['local-agy', 'codex', 'paused', 'api:agy'].map(id => ({ id, name: id,
+  const agents = ['local-agy', 'codex', 'paused', 'api:agy', 'api:old-dot'].map(id => ({ id, name: id,
     runtime: id === 'codex' ? 'codex' : 'antigravity', aliases: [] }));
   let project: CollabProject = { id: 'p', name: 'Project', context: '', createdAt: 1, tasks: [],
     roomMessages: [{ id: 'original-post', text: 'Please verify src/chat.ts', authorId: 'member', authorName: 'Mika', createdAt: 1, targetDeviceIds: [] }],
     members: agents.map(a => ({ deviceId: a.id, workspace: '/work', enabled: a.id !== 'paused' })) };
   const writes: unknown[] = [];
   const request = async <T,>(action: string, payload: Record<string, unknown>) => {
-    if (action === 'collab.list') return { projects: [project], agentCatalog: agents } as T;
+    if (action === 'collab.list') return { projects: [project], agentCatalog: agents, botArkMode: 'cloud',
+      channels: [{ id: 'api:old-dot', name: 'Former Dot', provider: 'botark-dot', model: 'old', enabled: false, baseUrl: '' }] } as T;
     if (action === 'collab.configureReview') {
       writes.push(payload);
       project = { ...project, reviewDeviceId: payload.reviewDeviceId as string || undefined };
@@ -46,10 +47,13 @@ test('project review selector targets enabled native AGY members and persists th
       await act(async () => { button.click(); });
     };
     assert.match(document.querySelector('[role=log]')!.textContent!, /Mika.*Please verify src.chat.ts/);
+    assert.doesNotMatch(document.querySelector('.room-roster')!.textContent!, /Former Dot/);
     await press('分配为任务');
     assert.equal(document.querySelector<HTMLTextAreaElement>('textarea[name=instructions]')?.defaultValue, 'Please verify src/chat.ts');
+    assert.equal(document.querySelector('select[name=target] option[value="api:old-dot"]'), null);
     assert.equal(writes.length, 0);
     await press('项目设置');
+    assert.match(document.querySelector('section[aria-label="项目设置"]')!.textContent!, /Former Dot.*历史通道/);
     const label = [...document.querySelectorAll('label')].find(node => node.textContent?.includes('失败任务复查节点'));
     const select = label!.querySelector('select')!;
     assert.deepEqual([...select.querySelectorAll('option')].map(option => option.value), ['', 'local-agy']);

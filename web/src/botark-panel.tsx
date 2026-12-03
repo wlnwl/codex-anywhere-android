@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { CollabProject } from '../../src/shared/collaboration';
 import { isBotArkProvider } from '../../src/shared/agent-providers';
-import type { Channel } from './agent-channels';
+import { historicalChannel, type BotArkMode, type Channel } from './agent-channels';
 import { t } from './i18n';
 
 type Bot = { id: string; accountId: string; name: string; accountName: string; platform: 'meta-muse' | 'dot'; status: string };
-type Props = { project?: CollabProject; channels: Channel[]; online: boolean; refresh(): void;
+type Directory = { ready?: boolean; bots: Bot[] };
+type Props = { project?: CollabProject; channels: Channel[]; mode: BotArkMode; online: boolean; refresh(): void;
   request<T>(action: string, payload: Record<string, unknown>): Promise<T> };
 
 const errors: Record<string, string> = {
@@ -14,27 +15,59 @@ const errors: Record<string, string> = {
   botark_desktop_unreachable: t('中继无法连接 BotArk 桌面，请检查移动同步和中继到这台电脑的连接。', 'The relay cannot reach BotArk Desktop. Check Mobile Sync and the connection from the relay.'),
   botark_desktop_mismatch: t('配对链接与中继连接的 BotArk 桌面不匹配。', 'This link belongs to a different BotArk desktop.'),
   botark_pairing_expired: t('配对已过期，请从 BotArk 复制新链接。', 'Pairing expired. Copy a new link from BotArk.'),
+  botark_cloud_unreachable: t('无法连接云端 BotArk。请检查云端服务后重试。', 'Cannot reach cloud BotArk. Check the cloud service and try again.'),
+  botark_cloud_not_ready: t('云端 BotArk 正在准备账号目录，请稍后重新读取。', 'Cloud BotArk is preparing the account list. Try again shortly.'),
+  botark_cloud_config_invalid: t('云端 BotArk 的连接配置有误，请联系中继管理员。', 'Ask the relay administrator to check the cloud BotArk connection settings.'),
+  botark_native_unauthorized: t('中继未通过云端 BotArk 的身份认证。', 'The relay could not authenticate to cloud BotArk.'),
+  botark_native_login_required: t('此账号需要在云端 BotArk 重新登录。', 'Sign in to this account again in cloud BotArk.'),
+  botark_native_busy: t('这个云端助手正在回复，请稍后再试。', 'This cloud assistant is replying. Try again shortly.'),
+  botark_native_account_changed: t('云端账号或会话已切换，请重新读取助手列表。', 'The cloud account or chat changed. Reload the assistant list.'),
+  botark_unknown_bot: t('助手的账号选择已变更，请重新读取列表。', 'The selected account changed. Refresh the assistant list.'),
 };
 
-export function BotArkPanel({ project, channels, online, refresh, request }: Props) {
-  const [bots, setBots] = useState<Bot[]>();
+const statusLabels: Record<string, string> = {
+  online: t('在线', 'Online'), offline: t('离线', 'Offline'), busy: t('忙碌', 'Busy'),
+  attention: t('账号需要处理', 'Account needs attention'), error: t('账号连接异常', 'Account connection error'),
+};
+
+function describeError(err: unknown) {
+  const code = err instanceof Error ? err.message : String(err);
+  return errors[code] || code;
+}
+
+export function BotArkPanel({ project, channels, mode, online, refresh, request }: Props) {
+  const cloud = mode === 'cloud';
+  const [directory, setDirectory] = useState<Directory>();
+  const [readVersion, setReadVersion] = useState(0);
+  const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const secure = window.location.protocol === 'https:' || window.isSecureContext;
-  const disabled = busy || !online || !secure;
+  const disabled = busy || reading || !online || !secure;
   const connected = channels.filter(c => isBotArkProvider(c.provider));
+  const bots = directory?.bots;
+  useEffect(() => {
+    if (!cloud || !online || !secure) return;
+    let current = true;
+    setReading(true); setDirectory(undefined); setError('');
+    request<Directory>('agent.botark.refresh', {}).then(result => {
+      if (current) setDirectory(result);
+    }).catch(err => { if (current) setError(describeError(err)); })
+      .finally(() => { if (current) setReading(false); });
+    return () => { current = false; };
+  }, [cloud, online, secure, readVersion, request]);
   async function perform(work: () => Promise<void>) {
     setBusy(true); setError(''); setNotice('');
     try { await work(); }
-    catch (err) { const code = err instanceof Error ? err.message : String(err); setError(errors[code] || code); }
+    catch (err) { setError(describeError(err)); }
     finally { setBusy(false); }
   }
   function discover(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     void perform(async () => {
-      setBots(undefined);
+      setDirectory(undefined);
       let link: URL;
       try { link = new URL(String(new FormData(form).get('pairUri')).trim()); }
       catch { throw new Error('botark_invalid_pairing'); }
@@ -42,7 +75,7 @@ export function BotArkPanel({ project, channels, online, refresh, request }: Pro
       const { bots: found } = await request<{ bots: Bot[] }>('agent.botark.pair', {
         token: link.searchParams.get('token'), fp: link.searchParams.get('fp'),
       });
-      form.reset(); setBots(found);
+      form.reset(); setDirectory({ bots: found });
     });
   }
   async function join(channelId: string, destination: CollabProject) {
@@ -53,6 +86,12 @@ export function BotArkPanel({ project, channels, online, refresh, request }: Pro
   return <section className="collab-section">
     <h3>Meta Muse / ChatGPT Dot</h3>
     {!secure && <p role="alert">{t('请通过 HTTPS 或本机回环地址连接个人助手。', 'Open the workspace over HTTPS or localhost to link personal assistants.')}</p>}
+    {cloud ? <>
+      <p className="collab-help">{t('请在云端 BotArk 中独立登录 Muse 或 Dot，然后选择要加入项目的账号。Dot 使用该账号在云端选中的会话。', 'Sign in to Muse or Dot in cloud BotArk, then choose an account for the project. Dot uses the chat selected for that cloud account.')}</p>
+      <button type="button" disabled={disabled} onClick={() => setReadVersion(v => v + 1)}>{reading ? t('正在读取云端助手…', 'Loading cloud assistants…') : t('读取云端助手', 'Load cloud assistants')}</button>
+      {directory?.ready === false && <p role="status">{errors.botark_cloud_not_ready}</p>}
+      {directory?.ready && !bots?.length && <p role="status">{t('云端账号目录已就绪，尚无 Muse 或 Dot 助手。请在云端 BotArk 添加助手并登录，然后重新读取。', 'The cloud account list is ready and has no Muse or Dot assistants. Add an assistant and sign in through cloud BotArk, then reload.')}</p>}
+    </> : <>
     <p className="collab-help">{t('先在 BotArk 桌面登录要使用的个人助手，再从「移动同步」复制配对链接。选择账号后，就能在项目里邀请它回复或给它分配任务。', 'Sign in to your assistant in BotArk Desktop, then copy its Mobile Sync pairing link. Select an account to invite it to a room or assign tasks.')}</p>
     <p className="collab-help">{t('任务使用助手当前的桌面会话。回复期间请保持该助手的账号和会话不变。', 'Tasks use the assistant’s active desktop chat. Keep its account and chat selected until the reply arrives.')}</p>
     <form className="collab-fields" onSubmit={discover}>
@@ -62,12 +101,13 @@ export function BotArkPanel({ project, channels, online, refresh, request }: Pro
     </form>
     {bots?.length === 0 && <p role="status">{t('已配对，桌面暂未返回助手。完成助手登录并返回 BotArk 主窗口后，刷新列表。', 'Desktop paired. Finish signing in to the assistant, return to the main BotArk window and refresh.')}</p>}
     <button type="button" disabled={disabled} onClick={() => void perform(async () => {
-      const result = await request<{ bots: Bot[] }>('agent.botark.refresh', {}); setBots(result.bots);
+      setDirectory(await request<Directory>('agent.botark.refresh', {}));
     })}>{t('刷新助手列表', 'Refresh assistants')}</button>
-    {bots && bots.length > 0 && <ul className="collab-members">{bots.map(bot => <li key={bot.id}>
-      <div><strong>{bot.name}</strong><span className="collab-meta">{[bot.platform === 'dot' ? 'ChatGPT Dot' : 'Meta Muse', bot.accountName, bot.status].filter(Boolean).join(' · ')}</span></div>
-      <button disabled={disabled} onClick={() => void perform(async () => {
-        const { channel } = await request<{ channel: Channel }>('agent.botark.import', { botId: bot.id, accountId: bot.accountId });
+    </>}
+    {(!cloud || directory?.ready) && bots && bots.length > 0 && <ul className="collab-members">{bots.map(bot => <li key={JSON.stringify([bot.platform, bot.id, bot.accountId])}>
+      <div><strong>{bot.name}</strong><span className="collab-meta">{[bot.platform === 'dot' ? 'ChatGPT Dot' : 'Meta Muse', bot.accountName, statusLabels[bot.status] ?? bot.status].filter(Boolean).join(' · ')}</span></div>
+      <button disabled={disabled || (cloud && bot.status !== 'online')} onClick={() => void perform(async () => {
+        const { channel } = await request<{ channel: Channel }>('agent.botark.import', { botId: bot.id, accountId: bot.accountId, ...(cloud && { platform: bot.platform }) });
         if (project) await join(channel.id, project);
         else { setNotice(t('助手已保存。', 'Assistant saved.')); refresh(); }
       })}>{project ? t('加入「' + project.name + '」', 'Add to ' + project.name) : t('保存助手', 'Save assistant')}</button>
@@ -75,8 +115,9 @@ export function BotArkPanel({ project, channels, online, refresh, request }: Pro
     {connected.length > 0 && <><h4>{t('已保存的助手', 'Saved assistants')}</h4>
       <ul className="collab-members">{connected.map(channel => <li key={channel.id}><div><strong>{channel.name}</strong>
         <span className="collab-meta">{channel.provider === 'botark-dot' ? 'ChatGPT Dot' : 'Meta Muse'}</span></div>
-        {project && (project.members.some(m => m.enabled && m.deviceId === channel.id) ? <span>{t('已加入项目', 'Project member')}</span>
-          : <button disabled={disabled} onClick={() => void perform(() => join(channel.id, project))}>{t('加入项目', 'Add to project')}</button>)}
+        {historicalChannel(channel, mode) ? <span>{t('历史通道 · 当前模式不可用', 'Historical channel · unavailable in this mode')}</span>
+          : project && (project.members.some(m => m.enabled && m.deviceId === channel.id) ? <span>{t('已加入项目', 'Project member')}</span>
+          : !cloud && <button disabled={disabled || !channel.enabled} onClick={() => void perform(() => join(channel.id, project))}>{t('加入项目', 'Add to project')}</button>)}
       </li>)}</ul></>}
     {notice && <p role="status">{notice}</p>}{error && <p className="collab-error" role="alert">{error}</p>}
   </section>;
