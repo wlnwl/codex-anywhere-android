@@ -54,6 +54,7 @@ async function responseJson(response: Response): Promise<ProviderResponse> {
 
 export class AgentChannels {
   private channels: StoredChannel[] = [];
+  private desktop?: Pick<BotArkPairing, 'baseUrl' | 'deviceToken'>;
   private key?: Buffer;
   private readonly allowedOrigins: Set<string>;
   private readonly fetcher: typeof fetch;
@@ -67,9 +68,13 @@ export class AgentChannels {
       this.key = readFileSync(filePath + '.key');
       const blob = JSON.parse(readFileSync(filePath, 'utf8'));
       if (blob.version !== 1) throw new Error('version');
-      const cipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(blob.iv, 'base64'));
-      cipher.setAuthTag(Buffer.from(blob.tag, 'base64'));
-      this.channels = JSON.parse(Buffer.concat([cipher.update(Buffer.from(blob.data, 'base64')), cipher.final()]).toString('utf8'));
+      const decrypt = (value: { iv: string; tag: string; data: string }) => {
+        const cipher = createDecipheriv('aes-256-gcm', this.key!, Buffer.from(value.iv, 'base64'));
+        cipher.setAuthTag(Buffer.from(value.tag, 'base64'));
+        return JSON.parse(Buffer.concat([cipher.update(Buffer.from(value.data, 'base64')), cipher.final()]).toString('utf8'));
+      };
+      this.channels = decrypt(blob);
+      if (blob.botArk) this.desktop = decrypt(blob.botArk);
       if (!Array.isArray(this.channels)) throw new Error('invalid');
     } catch { throw new Error('agent_channel_store_unreadable'); }
   }
@@ -136,13 +141,21 @@ export class AgentChannels {
     return publicChannel(channel);
   }
 
+  saveDesktop({ baseUrl, deviceToken }: BotArkPairing) {
+    this.persist(this.channels, { baseUrl, deviceToken });
+  }
+
+  pairedDesktop(): BotArkPairing | undefined {
+    return this.desktop && { ...this.desktop, bots: [], expires: Date.now() + 10 * 60_000 };
+  }
+
   remove(id: string) {
     const channels = this.channels.filter(row => row.id !== id);
     if (channels.length === this.channels.length) throw new Error('agent_channel_not_found');
     this.persist(channels);
   }
 
-  private persist(next: StoredChannel[]) {
+  private persist(next: StoredChannel[], desktop = this.desktop) {
     if (this.filePath) {
       mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
       if (!this.key) {
@@ -150,17 +163,20 @@ export class AgentChannels {
         if (!existsSync(path)) writeFileSync(path, randomBytes(32), { mode: 0o600, flag: 'wx' });
         this.key = readFileSync(path);
       }
-      const iv = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', this.key, iv);
-      const data = Buffer.concat([cipher.update(JSON.stringify(next), 'utf8'), cipher.final()]);
+      const encrypt = (value: unknown) => {
+        const iv = randomBytes(12);
+        const cipher = createCipheriv('aes-256-gcm', this.key!, iv);
+        const data = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+        return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+      };
       const tmp = this.filePath + '.' + randomUUID() + '.tmp';
       try {
-        writeFileSync(tmp, JSON.stringify({ version: 1, iv: iv.toString('base64'),
-          tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') }), { mode: 0o600, flag: 'wx' });
+        writeFileSync(tmp, JSON.stringify({ version: 1, ...encrypt(next), ...(desktop && { botArk: encrypt(desktop) }) }), { mode: 0o600, flag: 'wx' });
         renameSync(tmp, this.filePath);
       } finally { rmSync(tmp, { force: true }); }
     }
     this.channels = next;
+    this.desktop = desktop;
   }
 
   async test(id: string, signal?: AbortSignal) {

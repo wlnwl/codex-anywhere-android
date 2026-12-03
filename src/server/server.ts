@@ -1,3 +1,4 @@
+import { pairBotArk, refreshBotArk, type BotArkPairing } from './botark-pairing.js';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -391,8 +392,14 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               if (testingChannels.has(id) || apiWorkers?.busy(id)) throw new Error('agent_channel_busy');
               if (action === 'agent.botark.pair') {
                 const pairing = await pairBotArk(payload.token, payload.fp);
+                channels.saveDesktop(pairing);
                 botArkPairings.set(socket, pairing);
                 data = { bots: pairing.bots };
+              } else if (action === 'agent.botark.refresh') {
+                const pairing = channels.pairedDesktop();
+                if (!pairing) throw new Error('botark_pairing_required');
+                data = { bots: await refreshBotArk(pairing) };
+                botArkPairings.set(socket, pairing);
               } else if (action === 'agent.botark.import') {
                 const pairing = botArkPairings.get(socket);
                 if (!pairing || pairing.expires < Date.now()) throw new Error('botark_pairing_expired');
@@ -922,4 +929,3 @@ function positiveInteger(value: unknown, fallback: number) {
 export const internals = {
   AuthFailureLimiter, currentWebSocketSource, getClientAddress, originAllowed,
 };
-import { pairBotArk, type BotArkPairing } from './botark-pairing.js';

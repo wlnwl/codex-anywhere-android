@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { WebSocketServer } from 'ws';
 import { AgentChannels } from '../src/server/agent-channels.js';
-import { pairBotArk } from '../src/server/botark-pairing.js';
+import { pairBotArk, refreshBotArk } from '../src/server/botark-pairing.js';
 
 const fingerprint = 'A56DBE12';
 const deviceToken = 'fixture-secret-for-paired-device';
@@ -39,4 +45,34 @@ test('pairing projects only eligible assistants, keeps secrets private and reimp
   assert.doesNotMatch(JSON.stringify(store.list()), /private-credential|fixture-secret|replacement-test-token|chat history/);
   assert.throws(() => store.save({ id: channel.id, provider: 'deepseek', model: 'other' }), /botark_pairing_required/);
   assert.throws(() => store.save({ name: 'wrong', provider: 'botark-dot' }), /botark_pairing_required/);
+});
+
+test('a paired desktop survives reconnects in the encrypted store and refresh accepts a live renderer snapshot', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'botark-linked-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, 'channels.json');
+  const server = createServer((_req, res) => { res.end(JSON.stringify({ ok: true, snapshot: { bots: [] } })); });
+  const ws = new WebSocketServer({ server });
+  ws.on('connection', (socket, req) => {
+    assert.equal(req.headers.authorization, 'Bearer ' + deviceToken);
+    assert.equal(req.url, '/api/mobile/v1/ws');
+    socket.send(JSON.stringify({ type: 'snapshot', snapshot: { accounts: { a: { id: 'a', platformId: 'dot' } },
+      bots: [{ id: 'd', platformId: 'dot', activeAccountId: 'a' }] } }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const old = process.env.BRIDGE_BOTARK_URL;
+  const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  process.env.BRIDGE_BOTARK_URL = url;
+  t.after(() => { ws.close(); server.closeAllConnections(); server.close();
+    if (old === undefined) delete process.env.BRIDGE_BOTARK_URL; else process.env.BRIDGE_BOTARK_URL = old; });
+  const store = new AgentChannels(file);
+  store.save({ provider: 'deepseek', apiKey: 'fixture-key', name: 'DeepSeek', model: 'test' });
+  store.saveDesktop({ baseUrl: url, deviceToken, bots: [], expires: 0 });
+  assert.ok(!readFileSync(file, 'utf8').includes(deviceToken));
+  const reloaded = new AgentChannels(file);
+  assert.equal(reloaded.list().length, 1);
+  const pairing = reloaded.pairedDesktop()!;
+  assert.equal((await refreshBotArk(pairing))[0].platform, 'dot');
+  assert.equal(reloaded.importBotArk(pairing, pairing.bots[0]).provider, 'botark-dot');
 });

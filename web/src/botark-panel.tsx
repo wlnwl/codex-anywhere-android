@@ -9,6 +9,7 @@ type Props = { project?: CollabProject; channels: Channel[]; online: boolean; re
   request<T>(action: string, payload: Record<string, unknown>): Promise<T> };
 
 const errors: Record<string, string> = {
+  botark_pairing_required: t('请先用 BotArk 移动同步链接配对桌面。', 'Pair the desktop with its BotArk Mobile Sync link first.'),
   botark_invalid_pairing: t('请粘贴 BotArk 移动同步中的完整配对链接。', 'Paste the full link from BotArk Mobile Sync.'),
   botark_desktop_unreachable: t('中继无法连接 BotArk 桌面，请检查移动同步和中继到这台电脑的连接。', 'The relay cannot reach BotArk Desktop. Check Mobile Sync and the connection from the relay.'),
   botark_desktop_mismatch: t('配对链接与中继连接的 BotArk 桌面不匹配。', 'This link belongs to a different BotArk desktop.'),
@@ -59,7 +60,10 @@ export function BotArkPanel({ project, channels, online, refresh, request }: Pro
         placeholder="botark://pair?…" required disabled={disabled} /></label>
       <button disabled={disabled}>{t('读取桌面助手', 'Find desktop assistants')}</button>
     </form>
-    {bots?.length === 0 && <p role="status">{t('已连接桌面，尚未找到已添加账号的 Muse 或 Dot。', 'Connected to the desktop. Add a Muse or Dot account there first.')}</p>}
+    {bots?.length === 0 && <p role="status">{t('已配对，桌面暂未返回助手。完成助手登录并返回 BotArk 主窗口后，刷新列表。', 'Desktop paired. Finish signing in to the assistant, return to the main BotArk window and refresh.')}</p>}
+    <button type="button" disabled={disabled} onClick={() => void perform(async () => {
+      const result = await request<{ bots: Bot[] }>('agent.botark.refresh', {}); setBots(result.bots);
+    })}>{t('刷新助手列表', 'Refresh assistants')}</button>
     {bots && bots.length > 0 && <ul className="collab-members">{bots.map(bot => <li key={bot.id}>
       <div><strong>{bot.name}</strong><span className="collab-meta">{[bot.platform === 'dot' ? 'ChatGPT Dot' : 'Meta Muse', bot.accountName, bot.status].filter(Boolean).join(' · ')}</span></div>
       <button disabled={disabled} onClick={() => void perform(async () => {
