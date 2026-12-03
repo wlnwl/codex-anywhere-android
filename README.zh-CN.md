@@ -43,6 +43,8 @@ AI Anywhere 是一个自托管的多 Agent 开发平台。登录后可以在网�
 
 ### 接入 Muse、Dot 和 Cue
 
+登录网页版后，在左侧 agy、codex 旁点选已加入项目的 Muse、Dot 或 Cue 即可直聊。两个 Dot 账号各有自己的入口。切换助手再切回来，可以继续查看当前 AI Anywhere 账号在该入口的消息和回复。发送的文字会进入所选助手在 BotArk 绑定的会话，使用同一绑定的成员可能共享上游对话上下文。
+
 本机 Codex 和 agy 也可以直接调用这些助手。构建 Node 服务后，在两个客户端中注册名为 **botark** 的 stdio MCP 服务，命令和参数分别填写 Node 与 `build/botark-mcp/index.js` 的绝对路径。客户端通过 `list_assistants` 查看助手和账号，再用 `ask_muse`、`ask_dot` 或 `ask_cue` 向选中的账号提问。服务从本机原生版 BotArk 的令牌文件读取授权。
 
 要使用这台电脑上已登录的 Muse、Dot 和 Cue，可安装 Windows 原生版 BotArk。在「协作工作台 → Muse / Dot / Cue」选电脑名，读取助手并将指定账号加入项目。Windows 和云端账号可以同时使用，聊天和任务会交给绑定的那台设备。分配给 Windows 的任务需要电脑开机并运行 BotArk。[Windows 原生版安装和切换](deploy/native-botark/windows.md)

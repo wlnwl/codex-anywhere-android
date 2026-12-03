@@ -174,6 +174,156 @@ function rpc(socket: WebSocket, action: string, payload = {}) {
   });
 }
 
+test(
+  'account-scoped BotArk direct chats use only bound channels, survive reconnects and keep receipts out of project broadcasts',
+  { timeout: 20_000 },
+  async (t) => {
+    const oldUrl = process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL;
+    process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL = 'http://127.0.0.1:1'; // Transport is replaced by a controlled local fixture.
+    t.after(() => {
+      if (oldUrl === undefined) delete process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL;
+      else process.env.BRIDGE_BOTARK_WINDOWS_NATIVE_URL = oldUrl;
+    });
+    const channels = new AgentChannels(null);
+    const bot = {
+      id: 'dot-1',
+      accountId: 'dot-account',
+      platform: 'dot' as const,
+      name: 'Dot 1',
+      accountName: 'Dot',
+      status: 'online'
+    };
+    const dot = channels.importBotArk('windows', bot);
+    const unbound = channels.importBotArk('windows', { ...bot, id: 'dot-2', name: 'Dot 2' });
+    const provider = channels.save({ name: 'api', provider: 'deepseek', model: 'api', apiKey: 'fixture-key' });
+    let answer!: (v: string) => void;
+    const sends: string[] = [];
+    t.mock.method(channels, 'runDirect', async (_id: string, text: string) => {
+      sends.push(text);
+      if (text === 'missing login') throw new Error('botark_native_login_required');
+      return new Promise<string>((resolve) => {
+        answer = resolve;
+      });
+    });
+    const relay = createBridgeServer({ connectorToken: TOKEN, requireAccount: true, agentChannels: channels });
+    t.after(() => relay.close());
+    const address = await relay.listen(0, '127.0.0.1');
+    const url = 'ws://127.0.0.1:' + address.port + '/ws';
+    const browser = (identity = createDeviceIdentity(), preapprove = true) =>
+      authenticateSocket({ url, role: 'client', registry: relay.deviceRegistry, identity, preapprove });
+    const bootstrap = await browser();
+    await rpc(bootstrap.socket, 'team.bootstrap', { username: 'owner', password: 'fixture owner password' });
+    const owner = (await browser(bootstrap.identity)).socket;
+    await rpc(owner, 'team.createMember', { username: 'member', password: 'fixture member password' });
+    const login = await browser(undefined, false);
+    assert.equal((await rpc(login.socket, 'direct.channels')).error, 'account_login_required');
+    await rpc(login.socket, 'team.login', { username: 'member', password: 'fixture member password' });
+    const member = (await browser(login.identity, false)).socket;
+    const twin = (await browser(login.identity, false)).socket;
+    const ownerEvents: any[] = [],
+      memberEvents: any[] = [];
+    owner.on('message', (raw) => {
+      const f = JSON.parse(String(raw));
+      if (f.type === 'direct.changed') ownerEvents.push(f);
+    });
+    twin.on('message', (raw) => {
+      const f = JSON.parse(String(raw));
+      if (f.type === 'direct.changed') memberEvents.push(f);
+    });
+    const projectId = (await rpc(owner, 'collab.createProject', { name: 'Team' })).data.project.id;
+    for (const id of [dot.id, provider.id])
+      assert.equal((await rpc(owner, 'collab.configureMember', { projectId, deviceId: id, enabled: true })).ok, true);
+    const directory = (await rpc(member, 'direct.channels')).data;
+    assert.deepEqual(
+      directory.channels.map((c: { id: string }) => c.id),
+      [dot.id]
+    );
+    assert.equal(directory.channels[0].botArkNode, 'windows');
+    const request = { channelId: dot.id, clientMessageId: 'single', text: 'Private message.' };
+    for (const id of [unbound.id, provider.id])
+      assert.equal(
+        (await rpc(member, 'direct.send', { ...request, channelId: id })).error,
+        'direct_channel_unavailable'
+      );
+    assert.equal((await rpc(member, 'agent.test', { id: dot.id })).error, 'account_forbidden');
+    const [first, duplicate] = await Promise.all([
+      rpc(member, 'direct.send', request),
+      rpc(twin, 'direct.send', request)
+    ]);
+    assert.equal(first.data.turn.status, 'pending');
+    assert.deepEqual(duplicate.data.turn, first.data.turn);
+    assert.equal((await rpc(owner, 'agent.test', { id: dot.id })).error, 'agent_channel_busy');
+    const busy = (await rpc(member, 'direct.send', { ...request, clientMessageId: 'busy' })).data.turn;
+    assert.equal(busy.status, 'failed');
+    assert.equal(busy.error, 'botark_native_busy');
+    assert.equal((await rpc(twin, 'direct.send', { ...request, text: 'replace' })).error, 'direct_message_id_conflict');
+    member.close();
+    answer('Actual private reply.');
+    const again = (await browser(login.identity, false)).socket;
+    const mine = (await rpc(again, 'direct.history', { channelId: dot.id })).data.turns;
+    assert.equal(mine.length, 2);
+    assert.equal(
+      mine.find((m: { clientMessageId: string }) => m.clientMessageId === 'single').reply,
+      'Actual private reply.'
+    );
+    assert.equal((await rpc(again, 'direct.send', request)).data.turn.status, 'completed');
+    const eventsBeforeFailure = memberEvents.length;
+    await rpc(again, 'direct.send', { ...request, clientMessageId: 'offline', text: 'missing login' });
+    const refreshed = (await rpc(twin, 'direct.history', { channelId: dot.id })).data.turns;
+    assert.equal(
+      refreshed.find((m: { clientMessageId: string }) => m.clientMessageId === 'offline').error,
+      'botark_native_login_required'
+    );
+    assert.ok(memberEvents.length > eventsBeforeFailure);
+    assert.deepEqual(sends, ['Private message.', 'missing login']);
+    assert.deepEqual(
+      (await rpc(owner, 'direct.history', { channelId: dot.id, accountId: directory.accountId })).data.turns,
+      []
+    );
+    assert.deepEqual(ownerEvents, []);
+    assert.ok(memberEvents.every((f) => f.channelId === dot.id && !('text' in f) && !('reply' in f)));
+    const project = (await rpc(owner, 'collab.list')).data.projects[0];
+    assert.equal(project.roomMessages?.length ?? 0, 0);
+    assert.equal(project.tasks.length, 0);
+    let groupRelease!: (result: string) => void, groupClaim!: () => void;
+    const claimed = new Promise<void>((resolve) => {
+      groupClaim = resolve;
+    });
+    t.mock.method(channels, 'run', async () => {
+      groupClaim();
+      return new Promise<string>((resolve) => {
+        groupRelease = resolve;
+      });
+    });
+    await rpc(again, 'direct.send', {
+      ...request,
+      clientMessageId: 'before-group',
+      text: 'private while a task waits'
+    });
+    const job = await rpc(owner, 'collab.addTask', {
+      projectId,
+      title: 'Group work',
+      instructions: 'Group work',
+      targetDeviceId: dot.id
+    });
+    assert.equal(job.ok, true, job.error);
+    assert.equal((await rpc(owner, 'collab.list')).data.projects[0].tasks.at(-1).status, 'queued');
+    answer('actual second reply');
+    await claimed;
+    const reserved = (await rpc(twin, 'direct.send', { ...request, clientMessageId: 'during-group' })).data.turn;
+    assert.equal(reserved.error, 'botark_native_busy');
+    groupRelease('group handoff');
+    for (let i = 0; i < 30; i++) {
+      if ((await rpc(owner, 'collab.list')).data.projects[0].tasks.at(-1).status === 'completed') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await rpc(owner, 'collab.configureMember', { projectId, deviceId: dot.id, enabled: false });
+    assert.deepEqual((await rpc(twin, 'direct.channels')).data.channels, []);
+    assert.equal((await rpc(twin, 'direct.history', { channelId: dot.id })).error, 'direct_channel_unavailable');
+    assert.equal((await rpc(twin, 'direct.send', request)).error, 'direct_channel_unavailable');
+  }
+);
+
 test('published goals wait for their author to confirm before API work and independent acceptance', { timeout: 20_000 }, async t => {
   let assigneeId = '', reviewerId = '';
   const calls: string[] = [];

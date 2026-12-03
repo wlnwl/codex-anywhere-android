@@ -28,7 +28,9 @@ import { DeviceRegistry } from './device-registry.js';
 import { TeamAccounts, type TeamSession } from './team-accounts.js';
 import { CollaborationBoard } from './collaboration-board.js';
 import { AgentChannels } from './agent-channels.js';
-import { agentProviders } from '../shared/agent-providers.js';
+import { agentProviders, isBotArkProvider } from '../shared/agent-providers.js';
+import type { DirectChannel } from '../shared/direct-chat.js';
+import { DirectChats } from './direct-chats.js';
 import { ApiTaskRunner } from './api-task-runner.js';
 import { CollabFiles } from './collaboration-files.js';
 import { ACTIVITY_INTERVAL_MS, DeviceActivity, deviceActivityPath } from './device-activity.js';
@@ -121,8 +123,11 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
   const board: CollaborationBoard = new CollaborationBoard(registryPath ? registryPath + '.collab.json' : null,
     (projectId, ids) => sharedFiles.resolve(projectId, ids), { agents: agentCatalog, identityForRoute: approvedIdentityForRoute });
   const channels = accounts ? options.agentChannels ?? new AgentChannels(registryPath ? registryPath + '.agents.json' : null) : null;
-  const apiWorkers = channels ? new ApiTaskRunner(board, channels, notifyCollaborators) : null;
   const testingChannels = new Set<string>();
+  const directChats: DirectChats | null = channels ? new DirectChats(registryPath ? registryPath + '.direct' : null,
+    (id, text, requestId, signal) => channels.runDirect(id, text, requestId, signal), notifyDirect, () => apiWorkers?.wake()) : null;
+  const apiWorkers: ApiTaskRunner | null = channels ? new ApiTaskRunner(board, channels, notifyCollaborators,
+    id => testingChannels.has(id) || directChats?.busy(id) === true) : null;
   const botArkPairings = new WeakMap<AliveWebSocket, BotArkPairing>();
   const deviceActivity = new DeviceActivity(deviceActivityPath(deviceRegistry.filePath), () => deviceRegistry.listApproved(), options.clock);
   let activityTimer: ReturnType<typeof setInterval> | undefined;
@@ -169,6 +174,29 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
       return channel?.botArkMode && (!channel.enabled || channel.botArkMode !== botArkMode()) ? undefined : channel?.id;
     }
     return deviceRegistry.listApproved().find(entry => entry.role === 'connector' && entry.routeDeviceId === route)?.id;
+  }
+  function directChannels(): DirectChannel[] {
+    const names = botArkNodes();
+    return (channels?.list() ?? []).flatMap(channel => {
+      if (!channel.enabled || !isBotArkProvider(channel.provider) || channel.botArkMode !== botArkMode() ||
+          !board.publicationWorkspaces(channel.id, channel.id).length) return [];
+      const node = channel.botArkNode ?? (channel.botArkMode === 'cloud' ? 'cloud' : undefined);
+      if (node && !names[node]) return [];
+      return [{ id: channel.id, name: channel.name, provider: channel.provider, botArkMode: channel.botArkMode,
+        ...(node && { botArkNode: node, nodeName: names[node] }) }];
+    });
+  }
+  function channelBusy(id: string) {
+    return testingChannels.has(id) || directChats?.busy(id) === true || apiWorkers?.busy(id) === true;
+  }
+  function notifyDirect(accountId: string, channelId: string) {
+    if (!directChannels().some(c => c.id === channelId)) return;
+    for (const socket of clients.values()) {
+      const meta = socketMeta.get(socket);
+      if (meta?.role === 'client' && meta.account?.accountId === accountId && clientAuthorized(socket)) {
+        safeSend(socket, { type: 'direct.changed', channelId });
+      }
+    }
   }
   function clientAuthorized(socket: AliveWebSocket) {
     const meta = socketMeta.get(socket);
@@ -411,6 +439,17 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
               data = await teamRequest(meta, action, payload, clientAddress);
             } else if (!clientAuthorized(socket)) {
               throw new Error('account_login_required');
+            } else if (action === 'direct.channels' || action === 'direct.history' || action === 'direct.send') {
+              if (!directChats || !meta.account) throw new Error('account_login_required');
+              const visible = directChannels();
+              const actor = meta.account.accountId;
+              if (action === 'direct.channels') data = { accountId: actor, channels: visible };
+              else {
+                const channel = visible.find(c => c.id === payload.channelId);
+                if (!channel) throw new Error('direct_channel_unavailable');
+                data = action === 'direct.history' ? directChats.history(actor, channel.id, payload.before) :
+                  { turn: directChats.send(actor, channel.id, payload.clientMessageId, payload.text, channelBusy(channel.id)) };
+              }
             } else if (action === 'device.rename') {
               if (accounts && meta.account?.role !== 'owner') throw new Error('account_forbidden');
               data = deviceRegistry.renameConnector(String(payload.deviceId || ''), payload.label);
@@ -430,7 +469,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
             } else if (typeof action === 'string' && action.startsWith('agent.')) {
               if (!channels || meta.account?.role !== 'owner') throw new Error('account_forbidden');
               const id = String(payload.id || '');
-              if (testingChannels.has(id) || apiWorkers?.busy(id)) throw new Error('agent_channel_busy');
+              if (channelBusy(id)) throw new Error('agent_channel_busy');
               if (action === 'agent.botark.pair') {
                 if (botArkMode() === 'cloud') throw new Error('botark_cloud_pairing_unavailable');
                 const pairing = await pairBotArk(payload.token, payload.fp);
@@ -457,7 +496,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                 if (typeof source === 'string' && bot.status !== 'online') {
                   throw new Error(bot.status === 'busy' ? 'botark_native_busy' : 'botark_native_login_required');
                 }
-                data = { channel: channels.importBotArk(source, bot, channelId => testingChannels.has(channelId) || apiWorkers?.busy(channelId) === true) };
+                data = { channel: channels.importBotArk(source, bot, channelBusy) };
                 changed = true;
               } else if (action === 'agent.save') {
                 data = { channel: channels.save(payload) };
@@ -474,7 +513,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                 if (testingChannels.size >= 4) throw new Error('agent_channel_busy');
                 testingChannels.add(id);
                 try { data = await channels.test(id, AbortSignal.timeout(45_000)); }
-                finally { testingChannels.delete(id); }
+                finally { testingChannels.delete(id); apiWorkers?.wake(); }
               } else throw new Error('unsupported_relay_action');
             } else if (action === 'collab.taskPatch') {
               data = board.taskPatch(payload.projectId, payload.taskId);
@@ -607,7 +646,7 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
     async close() {
       clearInterval(heartbeat);
       clearInterval(activityTimer);
-      await apiWorkers?.close();
+      await Promise.all([apiWorkers?.close(), directChats?.close()]);
       deviceActivity.stop();
       for (const socket of webSocketServer.clients) socket.close(1001, 'server shutdown');
       await new Promise<void>((resolveClose) => httpServer.close(() => resolveClose()));

@@ -7,7 +7,8 @@ export class ApiTaskRunner {
   private active = new Map<string, Promise<void>>();
   private shutdown = new AbortController();
 
-  constructor(private board: CollaborationBoard, private channels: AgentChannels, private changed: () => void) {}
+  constructor(private board: CollaborationBoard, private channels: AgentChannels, private changed: () => void,
+    private channelOccupied?: (id: string) => boolean) {}
 
   busy(id: string) { return this.active.has(id); }
 
@@ -15,7 +16,7 @@ export class ApiTaskRunner {
     if (this.shutdown.signal.aborted) return;
     for (const channel of this.channels.list()) {
       if (this.active.size >= 4) break;
-      if (!channel.enabled || this.active.has(channel.id)) continue;
+      if (!channel.enabled || this.active.has(channel.id) || this.channelOccupied?.(channel.id)) continue;
       let assignment;
       try {
         const claim = this.board.claim(channel.id, channel.id, true, { webSearch: channel.webSearch === true, publicationRead: true });
