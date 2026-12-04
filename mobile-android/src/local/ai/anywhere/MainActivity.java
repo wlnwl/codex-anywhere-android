@@ -79,8 +79,9 @@ public class MainActivity extends Activity {
    canvas.addView(root, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL));
    setContentView(canvas);
 
-   appTitle = text("", 20);
+   appTitle = text("", 19);
    appTitle.setTextIsSelectable(false);
+   appTitle.setLetterSpacing(-.015f);
    appTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
    appTitle.setPadding(dp(4), dp(4), dp(4), 0);
    appTitle.setSingleLine();
@@ -92,12 +93,13 @@ public class MainActivity extends Activity {
    LinearLayout bar = new LinearLayout(this);
    bar.setGravity(Gravity.CENTER_VERTICAL);
    sessionsButton = iconButton("会话", this::openSessions);
-   bar.addView(sessionsButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+   bar.addView(sessionsButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
    deviceButton = button(selectedDeviceId.isEmpty() ? "选择电脑"
        : prefs.getString("deviceName:" + selectedDeviceId, "选择电脑"), this::devices);
    deviceButton.setTextSize(14);
-   deviceButton.setPadding(dp(12), dp(6), dp(12), dp(6));
+   deviceButton.setMinHeight(dp(44));
+   deviceButton.setPadding(dp(14), dp(6), dp(14), dp(6));
    deviceButton.setCompoundDrawablePadding(dp(8));
    deviceButton.setSingleLine();
    deviceButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -108,7 +110,7 @@ public class MainActivity extends Activity {
    bar.addView(deviceButton, deviceLayout);
 
    moreButton = iconButton("更多操作", this::openActions);
-   bar.addView(moreButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+   bar.addView(moreButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
    LinearLayout.LayoutParams barLayout = new LinearLayout.LayoutParams(-1, -2);
    barLayout.topMargin = dp(8);
    root.addView(bar, barLayout);
@@ -146,20 +148,21 @@ public class MainActivity extends Activity {
 
    composer = new LinearLayout(this);
    composer.setOrientation(LinearLayout.VERTICAL);
-   composer.setPadding(dp(8), dp(4), dp(8), dp(8));
-   composer.setElevation(dp(2));
+   composer.setPadding(dp(10), dp(6), dp(8), dp(8));
+   composer.setElevation(dp(1));
    LinearLayout composerTools = new LinearLayout(this);
    composerTools.setGravity(Gravity.CENTER_VERTICAL);
    modelButton = button("模型与思考强度 ▾", () -> models.open());
    modelButton.setSingleLine();
    modelButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
    modelButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-   modelButton.setPadding(dp(10), dp(4), dp(10), dp(4));
+   modelButton.setMinHeight(dp(38));
+   modelButton.setPadding(dp(12), dp(4), dp(12), dp(4));
    composerTools.addView(modelButton, new LinearLayout.LayoutParams(0, -2, 1f));
    models = new ModelUi(popupUi, this::call, modelButton);
    phoneShell = new LocalShellUi(this, popupUi, (action, payload) -> ready ? call(action, payload) : null);
    shellButton = iconButton("手机 Shell", phoneShell::open);
-   LinearLayout.LayoutParams shellLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
+   LinearLayout.LayoutParams shellLayout = new LinearLayout.LayoutParams(dp(44), dp(44));
    shellLayout.setMarginStart(dp(6));
    composerTools.addView(shellButton, shellLayout);
 
@@ -171,10 +174,10 @@ public class MainActivity extends Activity {
    draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
    draft.setMinLines(1);
    draft.setMaxLines(5);
-   draft.setMinHeight(dp(48));
+   draft.setMinHeight(dp(44));
    draft.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
    draft.setTextSize(16);
-   draft.setPadding(dp(8), dp(8), dp(8), dp(8));
+   draft.setPadding(dp(6), dp(6), dp(6), dp(6));
    draft.setBackground(null);
    draft.setText(prefs.getString(draftKey(), ""));
    composer.addView(draft, new LinearLayout.LayoutParams(-1, -2));
@@ -192,7 +195,7 @@ public class MainActivity extends Activity {
      }
      @Override public void afterTextChanged(android.text.Editable text) {}
    });
-   LinearLayout.LayoutParams sendLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
+   LinearLayout.LayoutParams sendLayout = new LinearLayout.LayoutParams(dp(44), dp(44));
    sendLayout.setMarginStart(dp(6));
    composerTools.addView(sendButton, sendLayout);
    composer.addView(composerTools, new LinearLayout.LayoutParams(-1, -2));
@@ -247,14 +250,15 @@ public class MainActivity extends Activity {
 
  private void styleButton(Button view) {
    view.setTextColor(palette.text);
-   view.setBackground(buttonSurface(palette.buttonSurface, 14));
+   view.setBackground(buttonSurface(palette.buttonSurface, 20));
  }
 
  private Button iconButton(String label, Runnable action) {
    Button view = button("", action);
    view.setContentDescription(label);
    view.setTooltipText(label);
-   view.setPadding(dp(12), 0, dp(12), 0);
+   view.setMinHeight(dp(44));
+   view.setPadding(dp(11), 0, dp(11), 0);
    return view;
  }
 
@@ -287,14 +291,14 @@ public class MainActivity extends Activity {
 
  private void styleSendButton() {
    boolean enabled = sendButton.isEnabled();
-   sendButton.setBackground(buttonSurface(enabled ? palette.accent : palette.buttonSurface, 24));
-   setIcon(sendButton, UiIcon.Shape.SEND, enabled ? palette.onAccent : palette.hint, 24);
+   sendButton.setBackground(buttonSurface(enabled ? palette.accent : palette.buttonSurface, 22));
+   setIcon(sendButton, UiIcon.Shape.SEND, enabled ? palette.onAccent : palette.hint, 22);
  }
 
  private void styleComposer() {
    boolean focused = draft.hasFocus();
-   android.graphics.drawable.GradientDrawable shape = surface(palette.cardSurface, 22);
-   if (focused) shape.setStroke(dp(1), palette.accent);
+   android.graphics.drawable.GradientDrawable shape = surface(palette.cardSurface, 24);
+   shape.setStroke(dp(1), focused ? palette.accent : palette.border);
    composer.setBackground(shape);
  }
 
@@ -308,7 +312,7 @@ public class MainActivity extends Activity {
    int dotColor = ready ? palette.online
        : selectingDevice || connectionBusy || relayAuthenticated ? palette.connecting : palette.hint;
    deviceButton.setCompoundDrawablesRelative(icon(UiIcon.Shape.DOT, dotColor, 9), null,
-       icon(UiIcon.Shape.CHEVRON_DOWN, palette.accent, 20), null);
+       icon(UiIcon.Shape.CHEVRON_DOWN, palette.muted, 18), null);
    deviceButton.setContentDescription(description);
  }
 
@@ -319,7 +323,7 @@ public class MainActivity extends Activity {
 
  private void styleHeaderButton(Button view, boolean primary) {
    android.graphics.drawable.GradientDrawable fill = surface(
-       primary ? palette.accent : palette.headerButtonSurface, 12);
+       primary ? palette.accent : palette.headerButtonSurface, 22);
    fill.setStroke(dp(1), primary ? palette.accent : palette.headerButtonBorder);
    int rippleColor = primary ? (palette.onAccent & 0x00ffffff) | 0x26000000 : palette.ripple;
    view.setBackgroundTintList(null);
@@ -331,23 +335,23 @@ public class MainActivity extends Activity {
    palette = choice;
    popupUi.setPalette(choice);
    canvas.setBackground(new android.graphics.drawable.GradientDrawable(
-       android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+       android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
        new int[]{choice.canvasStart, choice.canvasEnd}));
    choice.applySystemBars(getWindow());
    colorHistory(appTitle);
    status.setTextColor(choice.muted);
-   android.graphics.drawable.GradientDrawable statusBackground = surface(choice.statusSurface, 10);
+   android.graphics.drawable.GradientDrawable statusBackground = surface(choice.statusSurface, 12);
    statusBackground.setStroke(0, android.graphics.Color.TRANSPARENT);
    status.setBackground(statusBackground);
    approvalStatus.setTextColor(choice.accent);
-   styleHeaderButton(sessionsButton, true);
-   setIcon(sessionsButton, UiIcon.Shape.SESSIONS, choice.onAccent, 24);
+   styleHeaderButton(sessionsButton, false);
+   setIcon(sessionsButton, UiIcon.Shape.SESSIONS, choice.text, 22);
    styleHeaderButton(deviceButton, false);
    deviceButton.setTextColor(choice.text);
    displayedDeviceState = "";
    updateDeviceIndicator();
    styleHeaderButton(moreButton, false);
-   setIcon(moreButton, UiIcon.Shape.MORE, choice.accent, 24);
+   setIcon(moreButton, UiIcon.Shape.MORE, choice.text, 22);
    styleComposer();
    draft.setTextColor(choice.text);
    draft.setHintTextColor(choice.hint);
@@ -361,7 +365,8 @@ public class MainActivity extends Activity {
    styleSendButton();
    styleButton(modelButton);
    styleButton(shellButton);
-   setIcon(shellButton, UiIcon.Shape.TERMINAL, choice.muted, 24);
+   shellButton.setBackground(buttonSurface(choice.buttonSurface, 22));
+   setIcon(shellButton, UiIcon.Shape.TERMINAL, choice.muted, 22);
    colorHistory(body);
    if (welcomeAction != null) styleWelcomeAction();
  }
@@ -413,22 +418,33 @@ public class MainActivity extends Activity {
    catch (JSONException ignored) {}
  }
 
- private enum HistoryTone { USER_CARD, MUTED, ACCENT, ERROR }
+ private enum HistoryTone { USER_CARD, ASSISTANT_CARD, USER_TEXT, USER_META, MUTED, ACCENT, ERROR }
 
  private void colorHistory(View view) {
    Object tone = view.getTag();
    if (view instanceof TextView) {
      TextView label = (TextView) view;
-     int color = tone == HistoryTone.MUTED ? palette.muted
+     int color = tone == HistoryTone.USER_TEXT ? palette.onAccent
+         : tone == HistoryTone.USER_META ? 0xd9ffffff
+         : tone == HistoryTone.MUTED ? palette.muted
          : tone == HistoryTone.ACCENT ? palette.accent
          : tone == HistoryTone.ERROR ? palette.error : palette.text;
      label.setTextColor(color);
      label.setHighlightColor(palette.highlight);
-     label.setLinkTextColor(palette.accent);
+     label.setLinkTextColor(tone == HistoryTone.USER_TEXT ? palette.onAccent : palette.accent);
    }
-   if (tone == HistoryTone.USER_CARD) {
-     android.graphics.drawable.GradientDrawable bubble = surface(palette.selectedSurface, 18);
-     bubble.setStroke(0, android.graphics.Color.TRANSPARENT);
+   if (tone == HistoryTone.USER_CARD || tone == HistoryTone.ASSISTANT_CARD) {
+     boolean user = tone == HistoryTone.USER_CARD;
+     boolean rtl = getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+     float r = dp(19);
+     float tail = dp(6);
+     android.graphics.drawable.GradientDrawable bubble = new android.graphics.drawable.GradientDrawable();
+     bubble.setColor(user ? palette.userBubble : palette.assistantBubble);
+     boolean tailEnd = user != rtl;
+     bubble.setCornerRadii(tailEnd
+         ? new float[]{r, r, r, r, tail, tail, r, r}
+         : new float[]{r, r, r, r, r, r, tail, tail});
+     if (!user) bubble.setStroke(dp(1), palette.softBorder);
      view.setBackground(bubble);
    }
    if (view instanceof ViewGroup) {
@@ -966,7 +982,7 @@ public class MainActivity extends Activity {
    panel.setOrientation(LinearLayout.VERTICAL);
    panel.setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
    boolean rtl = getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-   int corner = dp(20);
+   int corner = dp(24);
    android.graphics.drawable.GradientDrawable panelSurface = surface(palette.sidebarSurface, 0);
    panelSurface.setCornerRadii(rtl
        ? new float[]{corner, corner, 0, 0, 0, 0, corner, corner}
@@ -1073,10 +1089,10 @@ public class MainActivity extends Activity {
      int width = getResources().getDisplayMetrics().widthPixels;
      window.setLayout(Math.min(dp(384), Math.max(1, width - dp(40))), -1);
      if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-       panel.setTranslationX(rtl ? dp(12) : -dp(12));
-       panel.setAlpha(.9f);
-       panel.animate().translationX(0).alpha(1).setDuration(180)
-           .setInterpolator(new android.view.animation.PathInterpolator(.22f, 1f, .36f, 1f)).start();
+       panel.setTranslationX(rtl ? dp(18) : -dp(18));
+       panel.setAlpha(.92f);
+       panel.animate().translationX(0).alpha(1).setDuration(260)
+           .setInterpolator(new android.view.animation.PathInterpolator(.32f, .72f, 0f, 1f)).start();
      }
    }
    renderSessionRows(false);
@@ -1136,11 +1152,11 @@ public class MainActivity extends Activity {
  private View sessionRow(String title, String workspace, boolean selected, Runnable open) {
    LinearLayout row = new LinearLayout(this);
    row.setGravity(Gravity.CENTER_VERTICAL);
-   row.setPaddingRelative(dp(12), dp(9), dp(12), dp(9));
-   row.setMinimumHeight(dp(52));
+   row.setPaddingRelative(dp(14), dp(10), dp(14), dp(10));
+   row.setMinimumHeight(dp(54));
    row.setFocusable(true);
    row.setSelected(selected);
-   row.setBackground(buttonSurface(selected ? palette.selectedSurface : palette.cardSurface, 12));
+   row.setBackground(buttonSurface(selected ? palette.selectedSurface : palette.cardSurface, 14));
    row.setOnClickListener(ignored -> open.run());
    row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
      @Override public void onInitializeAccessibilityNodeInfo(View host,
@@ -1394,7 +1410,7 @@ public class MainActivity extends Activity {
  private void styleWelcomeAction() {
    welcomeAction.setTextColor(palette.onAccent);
    welcomeAction.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-   welcomeAction.setBackground(buttonSurface(palette.accent, 14));
+   welcomeAction.setBackground(buttonSurface(palette.accent, 24));
    if (secondaryWelcomeAction != null) styleButton(secondaryWelcomeAction);
  }
 
@@ -1453,16 +1469,20 @@ public class MainActivity extends Activity {
    if(value==null||value.isEmpty())return;
    LinearLayout card=new LinearLayout(this);card.setOrientation(1);
    boolean user=kind.equals("user");
-   if (user) card.setTag(HistoryTone.USER_CARD);
-   TextView role=text(user?"你":kind.equals("assistant")?agentLabel:kind.equals("progress")?"任务进度":"会话提示",12);
-   role.setTextIsSelectable(false);
-   role.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-   role.setPadding(dp(13),dp(10),dp(13),0);
-   role.setTag(user ? HistoryTone.MUTED : HistoryTone.ACCENT);card.addView(role);
+   card.setTag(user ? HistoryTone.USER_CARD : HistoryTone.ASSISTANT_CARD);
+   if (!user) {
+     TextView role=text(kind.equals("assistant")?agentLabel:kind.equals("progress")?"任务进度":"会话提示",11);
+     role.setTextIsSelectable(false);
+     role.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+     role.setPadding(dp(15),dp(10),dp(15),0);
+     role.setTag(HistoryTone.MUTED);
+     card.addView(role);
+   }
    MessageLinks.Rendered rendered = MessageLinks.render(value);
    TextView message = text(rendered.text,16);
-   message.setPadding(dp(13), dp(4), dp(13), dp(11));
+   message.setPadding(dp(15), dp(user ? 10 : 4), dp(15), dp(state.isEmpty() ? 11 : 4));
    message.setLineSpacing(dp(4), 1.04f);
+   if (user) message.setTag(HistoryTone.USER_TEXT);
    if (!rendered.links.isEmpty()) {
      android.text.SpannableString linked = new android.text.SpannableString(rendered.text);
      for (MessageLinks.Link link : rendered.links) {
@@ -1475,16 +1495,17 @@ public class MainActivity extends Activity {
    }
    card.addView(message);
    if(!state.isEmpty()) {
-     TextView badge=text(state,12);
+     TextView badge=text(state,11);
      badge.setTextIsSelectable(false);
-     badge.setPadding(dp(12),0,dp(12),dp(9));
-     badge.setTag(state.startsWith("发送失败") ? HistoryTone.ERROR : HistoryTone.MUTED);
+     badge.setPadding(dp(15),0,dp(15),dp(9));
+     badge.setTag(state.startsWith("发送失败") ? HistoryTone.ERROR : user ? HistoryTone.USER_META : HistoryTone.MUTED);
      card.addView(badge);
    }
    colorHistory(card);
    LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(user ? -2 : -1, -2);
    layout.gravity = user ? Gravity.END : Gravity.START;
-   layout.setMarginStart(user ? dp(48) : 0);
+   layout.setMarginStart(user ? dp(52) : 0);
+   layout.setMarginEnd(user ? 0 : dp(16));
    layout.topMargin = dp(4);
    layout.bottomMargin = dp(8);
    body.addView(card, layout);

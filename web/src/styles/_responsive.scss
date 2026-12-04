@@ -1,3 +1,4 @@
+@use 'appearance';
 @use 'tokens' as *;
 
 @mixin mobile {
@@ -8,53 +9,75 @@
       position: fixed;
       z-index: 30;
       inset: 0 auto 0 0;
-      width: min(74vw, 280px);
-      padding: calc(14px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom));
-      transform: translateX(-105%);
-      transition: transform .2s ease;
-      box-shadow: 24px 0 70px rgba(0, 0, 0, .55);
+      width: min(80vw, 296px);
+      padding: calc(14px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));
+      background: $glass-elevated;
+      backdrop-filter: blur(32px) saturate(180%);
+      -webkit-backdrop-filter: blur(32px) saturate(180%);
+      transform: translateX(-104%);
+      transition: transform .32s $spring-ease;
+      box-shadow: 20px 0 60px rgba(0, 0, 0, .42);
 
       &.open { transform: translateX(0); }
     }
     .sidebar-head {
       gap: 8px;
-      .eyebrow { font-size: 9px; letter-spacing: .13em; }
+      .eyebrow { font-size: 11px; letter-spacing: .04em; }
     }
-    .sidebar-tool { width: 30px; height: 30px; flex-basis: 30px; }
-    .sidebar-actions { gap: 3px; }
-    .drawer-backdrop { position: fixed; z-index: 25; inset: 0; display: block; padding: 0; border: 0; background: rgba(0, 0, 0, .62); }
-    .topbar { min-height: 64px; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+    .sidebar-tool { width: 34px; height: 34px; flex-basis: 34px; border-radius: 17px; }
+    .sidebar-actions { gap: 5px; }
+    .drawer-backdrop {
+      position: fixed; z-index: 25; inset: 0; display: block; padding: 0; border: 0;
+      background: rgba(0, 0, 0, .38);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+    .topbar { min-height: 58px; gap: 8px; padding: calc(6px + env(safe-area-inset-top)) 12px 8px; }
     .topbar::before { display: none; }
-    .topbar-actions { gap: 4px; }
-    .account-trigger { min-height: 36px; padding: 0 7px; }
-    .model-config-summary { gap: 3px; }
-    .model-config-summary > span { padding: 0 5px; }
-    .model-config-summary .model-config-model { max-width: 90px; }
-    .model-config-popover { position: fixed; top: calc(66px + env(safe-area-inset-top)); right: 20px; left: 20px; width: auto; transform: none; }
-    .permission-mode-summary { width: 27px; justify-content: center; padding: 0; }
+    .topbar-actions { gap: 6px; }
+    .account-trigger { min-height: 34px; padding: 0 10px; border-radius: 999px; }
+    .model-config-summary { gap: 4px; }
+    .model-config-summary > span { padding: 0 7px; }
+    .model-config-summary .model-config-model { max-width: 104px; }
+    .model-config-popover { position: fixed; top: calc(62px + env(safe-area-inset-top)); right: 14px; left: 14px; width: auto; transform: none; border-radius: 20px; }
+    .permission-mode-summary { width: 30px; height: 24px; justify-content: center; padding: 0; border-radius: 999px; }
     .permission-mode-summary > span, .permission-mode-summary > i { display: none; }
-    .permission-mode-popover { position: fixed; top: calc(66px + env(safe-area-inset-top)); right: 12px; left: 12px; width: auto; transform: none; }
+    .permission-mode-popover { position: fixed; top: calc(62px + env(safe-area-inset-top)); right: 12px; left: 12px; width: auto; transform: none; border-radius: 20px; }
     .presence {
-      width: 30px; height: 30px; flex: 0 0 30px;
+      width: 32px; height: 32px; flex: 0 0 32px;
       i { width: 8px; height: 8px; }
     }
     .message-list { padding: 18px 12px 4px; }
     .execution-strip { padding: 6px max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left)); }
-    .tool-purpose { gap: 5px; padding: 6px 8px; border-radius: 11px; font-size: 10px; }
+    .tool-purpose { gap: 6px; padding: 8px 11px; border-radius: 16px; font-size: 11px; }
     .run-details-backdrop { padding: 0; }
-    .run-details-sheet { width: 100%; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 20px 20px 0 0; }
-    .run-details-sheet > header { padding: 17px 16px 13px; }
-    .run-details-body { padding: 15px 16px; }
-    .run-details-sheet > footer { padding-inline: 16px; }
+    .run-details-sheet {
+      position: relative; width: 100%; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 26px 26px 0 0;
+      &::before {
+        content: ''; display: block; width: 36px; height: 5px; margin: 8px auto -6px; border-radius: 999px;
+        background: appearance.pair(rgba(235, 235, 245, .3), rgba(60, 60, 67, .24));
+      }
+    }
+    .run-details-sheet > header { padding: 16px 18px 13px; }
+    .run-details-body { padding: 15px 18px; }
+    .run-details-sheet > footer { padding-inline: 18px; }
     .activity-primary time { max-width: 50px; }
     .new-session-overlay { align-items: end; padding: 0; }
-    .new-session-dialog { width: 100%; max-height: calc(100dvh - env(safe-area-inset-top) - 12px); border-right: 0; border-bottom: 0; border-left: 0; border-radius: 20px 20px 0 0; }
-    .new-session-dialog-head { padding: 17px 16px 13px; }
-    .new-session-dialog-body { padding: 14px 16px; }
-    .new-session-dialog-actions { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+    .new-session-dialog {
+      position: relative; width: 100%; max-height: calc(100dvh - env(safe-area-inset-top) - 12px);
+      border-right: 0; border-bottom: 0; border-left: 0; border-radius: 26px 26px 0 0;
+      &::before {
+        content: ''; flex: 0 0 5px; width: 36px; height: 5px; margin: 8px auto -6px; border-radius: 999px;
+        background: appearance.pair(rgba(235, 235, 245, .3), rgba(60, 60, 67, .24));
+      }
+    }
+    .new-session-dialog-head { padding: 16px 18px 13px; }
+    .new-session-dialog-body { padding: 14px 18px; }
+    .new-session-field input, .new-session-field textarea, .login-card input { font-size: 16px; }
+    .new-session-dialog-actions { padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); }
     .message-block { width: 96%; max-width: 96%; }
-    .message { max-width: 100%; padding: 11px 14px; font-size: 14px; }
-    .message.user { padding-block: 9px 10px; }
+    .message { max-width: 100%; padding: 11px 15px; font-size: 15px; }
+    .message.user { padding-block: 10px 10px; }
     .message-context.delegation { display: none; }
     .turn-diff-lightbox > main { padding: 10px 8px calc(18px + env(safe-area-inset-bottom)); }
     .diff-line { grid-template-columns: 36px 36px minmax(max-content, 1fr); font-size: 11.5px; }
@@ -72,7 +95,8 @@
       padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
       > small { display: none; }
     }
-    .composer { border-radius: 15px; }
+    .composer { border-radius: 22px; padding: 6px 6px 6px 10px; }
+    .composer textarea { font-size: 16px; }
     .image-preview { margin-bottom: 7px; }
   }
 }

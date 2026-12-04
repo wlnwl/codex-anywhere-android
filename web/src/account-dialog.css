@@ -15,13 +15,13 @@
 
 .account-dialog-head > button {
   flex: none;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--appearance-border, #303b4e);
-  border-radius: 9px;
-  color: var(--appearance-text, #c4d0e1);
-  background: var(--appearance-control, #141c29);
-  font-size: 20px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  color: var(--appearance-muted, #98989d);
+  background: var(--appearance-control, #2c2c2e);
+  font-size: 19px;
 }
 
 .account-dialog-body p { margin: 0; overflow-wrap: anywhere; }
@@ -37,10 +37,9 @@
   min-width: 0;
   gap: 8px;
   padding: 14px;
-  border: 1px solid var(--appearance-border, rgba(255, 255, 255, .09));
+  border: 1px solid var(--appearance-border, rgba(255, 255, 255, .1));
   border-radius: 14px;
-  background: var(--appearance-surface, #131826);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
+  background: var(--appearance-surface, #141416);
 }
 
 .account-dialog-session > p { color: var(--appearance-muted, #a0aec3); font-size: 12px; }
@@ -77,7 +76,7 @@
 }
 .account-quota-window meter::-webkit-meter-optimum-value {
   border-radius: 8px;
-  background: linear-gradient(90deg, #6366f1, #38bdf8);
+  background: var(--appearance-accent, #0a84ff);
 }
 
 .account-dialog-action {
@@ -86,13 +85,13 @@
   justify-content: center;
   justify-self: start;
   min-height: 34px;
-  padding: 6px 12px;
-  border: 1px solid rgba(129, 140, 248, .44);
-  border-radius: 9px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  background: var(--appearance-accent, #0a84ff);
   text-decoration: none;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 @media (hover: hover) and (pointer: fine) {

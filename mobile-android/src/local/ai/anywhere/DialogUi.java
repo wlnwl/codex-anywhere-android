@@ -198,16 +198,16 @@ final class DialogUi {
     private Button footerButton(boolean primary) {
         Button button = new Button(activity);
         button.setAllCaps(false);
-        button.setTextSize(14);
+        button.setTextSize(15);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setTextColor(primary ? palette.onAccent : palette.text);
         button.setMinHeight(dp(50));
         button.setMinimumHeight(dp(50));
         button.setMinimumWidth(0);
-        button.setPadding(dp(14), dp(10), dp(14), dp(10));
+        button.setPadding(dp(16), dp(10), dp(16), dp(10));
         button.setStateListAnimator(null);
         button.setBackground(ripple(rounded(primary ? palette.accent : palette.buttonSurface,
-                primary ? palette.accent : palette.softBorder, 14), 14));
+                primary ? palette.accent : Color.TRANSPARENT, 25), 25));
         return button;
     }
 
@@ -215,6 +215,7 @@ final class DialogUi {
         final Dialog dialog;
         final LinearLayout content;
         private final LinearLayout panel;
+        private final View grabber;
         private final TextView error;
         private final LinearLayout footer;
         private final Button primary;
@@ -244,43 +245,54 @@ final class DialogUi {
                 }
             };
             panel.setOrientation(LinearLayout.VERTICAL);
-            panel.setPadding(dp(22), dp(21), dp(22), dp(20));
+            panel.setPadding(dp(20), dp(12), dp(20), dp(20));
             panel.setFocusableInTouchMode(true);
             GradientDrawable panelSurface = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{palette.dialogStart, palette.dialogEnd});
-            panelSurface.setCornerRadius(dp(26));
+            panelSurface.setCornerRadius(dp(28));
             panelSurface.setStroke(dp(1), palette.border);
             panel.setBackground(panelSurface);
 
+            grabber = new View(activity);
+            grabber.setBackground(rounded(palette.indicatorOutline, Color.TRANSPARENT, 99));
+            grabber.setAlpha(.55f);
+            grabber.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams grabberLayout = new LinearLayout.LayoutParams(dp(36), dp(5));
+            grabberLayout.gravity = Gravity.CENTER_HORIZONTAL;
+            grabberLayout.bottomMargin = dp(10);
+            panel.addView(grabber, grabberLayout);
+
             LinearLayout header = new LinearLayout(activity);
-            header.setGravity(Gravity.TOP);
+            header.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout titles = new LinearLayout(activity);
             titles.setOrientation(LinearLayout.VERTICAL);
             if (eyebrow != null && !eyebrow.isEmpty()) {
-                TextView small = text(eyebrow, 10, palette.accent);
-                small.setLetterSpacing(.08f);
+                TextView small = text(eyebrow, 11, palette.accent);
+                small.setLetterSpacing(.04f);
                 small.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                 LinearLayout.LayoutParams smallLayout = new LinearLayout.LayoutParams(-1, -2);
-                smallLayout.bottomMargin = dp(6);
+                smallLayout.bottomMargin = dp(4);
                 titles.addView(small, smallLayout);
             }
-            TextView heading = text(title, 23, palette.text);
+            TextView heading = text(title, 21, palette.text);
+            heading.setLetterSpacing(-.015f);
             heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            heading.setLineSpacing(dp(3), 1f);
+            heading.setLineSpacing(dp(2), 1f);
             if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
             titles.addView(heading, new LinearLayout.LayoutParams(-1, -2));
             header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
             Button close = footerButton(false);
             close.setText("×");
-            close.setTextSize(24);
+            close.setTextSize(22);
+            close.setTextColor(palette.muted);
             close.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
             close.setMinHeight(0);
             close.setMinimumHeight(0);
-            close.setPadding(0, 0, 0, dp(2));
-            close.setBackground(ripple(rounded(palette.buttonSurface, palette.softBorder, 24), 24));
+            close.setPadding(0, 0, 0, dp(1));
+            close.setBackground(ripple(rounded(palette.buttonSurface, Color.TRANSPARENT, 22), 22));
             close.setContentDescription("关闭弹窗");
             close.setOnClickListener(view -> dismiss());
-            LinearLayout.LayoutParams closeLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
+            LinearLayout.LayoutParams closeLayout = new LinearLayout.LayoutParams(dp(44), dp(44));
             closeLayout.setMarginStart(dp(12));
             header.addView(close, closeLayout);
             panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
@@ -348,6 +360,8 @@ final class DialogUi {
             if (activity.isFinishing() || activity.isDestroyed() || dialog.isShowing()) return;
             int screenWidth = activity.getResources().getDisplayMetrics().widthPixels;
             boolean compact = screenWidth < dp(600);
+            grabber.setVisibility(compact ? View.VISIBLE : View.GONE);
+            panel.setPadding(dp(20), dp(compact ? 10 : 18), dp(20), dp(20));
             Window window = dialog.getWindow();
             if (window != null) {
                 window.setLayout(Math.min(screenWidth - dp(24), dp(520)), ViewGroup.LayoutParams.WRAP_CONTENT);

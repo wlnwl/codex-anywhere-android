@@ -9,7 +9,7 @@
   color: var(--appearance-text, #e7effa);
 }
 
-.dot-dialog::backdrop { background: rgba(4, 6, 12, .74); backdrop-filter: blur(12px); }
+.dot-dialog::backdrop { background: rgba(0, 0, 0, .44); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 
 .dot-dialog-head {
   display: flex;
@@ -31,13 +31,13 @@
 
 .dot-dialog-head button {
   flex: none;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--appearance-border, #303b4e);
-  border-radius: 9px;
-  color: var(--appearance-text, #c4d0e1);
-  background: var(--appearance-control, #141c29);
-  font-size: 20px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  color: var(--appearance-muted, #98989d);
+  background: var(--appearance-control, #2c2c2e);
+  font-size: 19px;
 }
 
 .dot-dialog-transcript {
@@ -52,12 +52,12 @@
 .dot-task-message {
   min-width: 0;
   padding: 12px 14px;
-  border: 1px solid var(--appearance-border, rgba(255, 255, 255, .09));
+  border: 1px solid var(--appearance-border, rgba(255, 255, 255, .1));
   border-radius: 14px;
-  background: var(--appearance-surface, #131826);
+  background: var(--appearance-surface, #141416);
 }
 
-.dot-task-prompt { border-color: rgba(99, 102, 241, .35); background: rgba(99, 102, 241, .14); }
+.dot-task-prompt { border-color: rgba(10, 132, 255, .34); background: rgba(10, 132, 255, .12); }
 
 .dot-task-message strong,
 .dot-dialog-form label { font-size: 12px; }
@@ -102,7 +102,7 @@
     max-width: none;
     max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
     margin: 0;
-    border-radius: 20px 20px 0 0;
+    border-radius: 26px 26px 0 0;
   }
 
   .dot-dialog-form { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }

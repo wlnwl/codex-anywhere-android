@@ -8,39 +8,40 @@
   margin: 0 max(18px, calc((100% - 860px) / 2)) 8px;
   padding: 12px 14px;
   border: 1px solid $glass-border-strong;
-  border-radius: 15px;
-  background: appearance.pair(rgba(17, 22, 34, .9), rgba(255, 255, 255, .94));
-  backdrop-filter: blur(20px) saturate(140%);
-  box-shadow: 0 12px 30px appearance.shadow(rgba(0, 0, 0, .24)), inset 0 1px 0 $glass-highlight;
-  color: appearance.text(#f1f5f9);
-  font-size: 12px;
+  border-radius: 16px;
+  background: $glass-elevated;
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 10px 28px appearance.shadow(rgba(0, 0, 0, .2)), inset 0 .5px 0 $glass-highlight;
+  color: appearance.text(#f5f5f7);
+  font-size: 12.5px;
 
   svg { width: 18px; height: 18px; flex: 0 0 auto; }
-  button { flex: 0 0 auto; min-height: 44px; border-radius: 10px; font-size: 12px; }
+  button { flex: 0 0 auto; min-height: 44px; border-radius: 999px; font-size: 12.5px; }
 }
 .session-notice-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.session-notice-icon { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; color: appearance.text(#fbbf24); background: appearance.pair(rgba(245, 158, 11, .16), #fef3c7); }
+.session-notice-icon { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 10px; color: appearance.pair(#ff9f0a, #c93400); background: appearance.pair(rgba(255, 159, 10, .16), rgba(255, 149, 0, .12)); }
 .session-notice-copy { min-width: 0; flex: 1; }
 .session-notice-copy strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.session-notice-copy p { margin: 2px 0 0; color: appearance.text(#98a5b8); font-size: 12px; line-height: 1.5; }
-.session-notice-kind { color: appearance.text(#98a5b8); font-size: 11px; overflow-wrap: anywhere; }
-.session-notice .session-notice-icon-button { display: grid; place-items: center; width: 44px; padding: 0; border: 0; background: transparent; color: appearance.text(#a1aec0); }
-.session-notice-icon-button { @include interaction.hover(':not(:disabled)') { color: appearance.text(#ecf2fb); background: appearance.surface(#212c3c); } }
+.session-notice-copy p { margin: 2px 0 0; color: appearance.text(#98989d); font-size: 12px; line-height: 1.5; }
+.session-notice-kind { color: appearance.text(#8e8e93); font-size: 11px; overflow-wrap: anywhere; }
+.session-notice .session-notice-icon-button { display: grid; place-items: center; width: 44px; padding: 0; border: 0; background: transparent; color: appearance.text(#98989d); }
+.session-notice-icon-button { @include interaction.hover(':not(:disabled)') { color: appearance.text(#f5f5f7); background: appearance.pair(rgba(118, 118, 128, .2), rgba(118, 118, 128, .1)); } }
 .session-notice-icon-button[aria-busy='true'] svg { animation: notice-refresh 1s linear infinite; }
 .session-notice-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.session-notice-actions button { padding: 0 13px; border: 1px solid appearance.line(#344054); background: transparent; color: appearance.text(#b3bfd1); }
-.session-notice-actions button { @include interaction.hover(':not(:disabled)') { background: appearance.surface(#202b3b); color: appearance.text(#edf3fc); } }
-.session-notice-actions .notice-primary { border-color: rgba(129, 140, 248, .5); background: linear-gradient(135deg, $accent-start, $accent-end); color: #fff; font-weight: 600; box-shadow: 0 4px 14px appearance.shadow(rgba(99, 102, 241, .35)); }
-.session-notice-actions .notice-primary { @include interaction.hover(':not(:disabled)') { filter: brightness(1.08); } }
-.session-notice-summary { max-height: clamp(64px, 15dvh, 140px); overflow: auto; margin: 10px 0 0; padding: 10px; border-radius: 8px; background: appearance.surface(#0d131d); color: appearance.text(#c9d2e0); font-size: 12px; line-height: 1.5; }
-.session-notice-error { margin: 8px 0 0; color: appearance.text(#efacb2); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; max-height: 80px; overflow-y: auto; }
+.session-notice-actions button { padding: 0 15px; border: 0; background: appearance.pair(rgba(118, 118, 128, .22), rgba(118, 118, 128, .12)); color: appearance.text(#f5f5f7); font-weight: 550; }
+.session-notice-actions button { @include interaction.hover(':not(:disabled)') { background: appearance.pair(rgba(118, 118, 128, .32), rgba(118, 118, 128, .18)); } }
+.session-notice-actions .notice-primary { background: $accent; color: #fff; font-weight: 600; box-shadow: 0 3px 12px appearance.shadow(rgba(10, 132, 255, .28)); }
+.session-notice-actions .notice-primary { @include interaction.hover(':not(:disabled)') { background: appearance.pair(#409cff, #0071e3); } }
+.session-notice-summary { max-height: clamp(64px, 15dvh, 140px); overflow: auto; margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: appearance.pair(#121214, #f2f2f7); color: appearance.text(#d1d1d6); font-size: 12px; line-height: 1.5; }
+.session-notice-error { margin: 8px 0 0; color: appearance.text(#ff453a); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; max-height: 80px; overflow-y: auto; }
 .archived-notice { padding: 6px 8px 6px 12px; }
 .archived-notice .session-notice-head { gap: 8px; }
-.archived-notice .session-notice-icon { color: appearance.text(#34d399); background: appearance.pair(rgba(16, 185, 129, .16), #ecfdf5); }
+.archived-notice .session-notice-icon { color: appearance.pair(#30d158, #248a3d); background: appearance.pair(rgba(48, 209, 88, .16), rgba(52, 199, 89, .12)); }
 .archived-notice .session-notice-copy strong { font-size: 12px; }
 .archived-notice-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.session-notice .notice-restore { padding: 0 10px; border: 0; background: transparent; color: appearance.text(#9ec4fa); font-weight: 600; }
-.notice-restore { @include interaction.hover(':not(:disabled)') { background: appearance.surface(#20314a); color: appearance.text(#d9eaff); } }
+.session-notice .notice-restore { padding: 0 12px; border: 0; background: transparent; color: $accent; font-weight: 600; }
+.notice-restore { @include interaction.hover(':not(:disabled)') { background: appearance.pair(rgba(10, 132, 255, .14), rgba(0, 122, 255, .1)); } }
 
 .new-session-overlay.archive-dialog-overlay { padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
 .new-session-dialog.archive-session-dialog { width: min(400px, 100%); max-height: calc(100dvh - 48px); border: 1px solid appearance.line(#303b50); border-radius: 20px; background: appearance.surface(#131a25); }

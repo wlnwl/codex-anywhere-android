@@ -23,13 +23,13 @@ $day-colors: ();
   $alpha: color.alpha($night);
   @if $alpha < 1 and $lightness < 4% { @return $night; }
   @if $alpha < 1 and $lightness > 86% {
-    @return pair($night, rgba(52, 76, 116, math.min($alpha, .12)));
+    @return pair($night, rgba(60, 60, 67, math.min($alpha, .12)));
   }
   // Saturated action backgrounds keep white text in both themes.
   @if $lightness >= 38% { @return $night; }
   $day: color.change($night,
-    $lightness: 99% - $lightness * .43,
-    $saturation: math.clamp(24%, $saturation, 58%),
+    $lightness: 98.5% - $lightness * .4,
+    $saturation: math.min(48%, $saturation),
     $space: hsl);
   @return pair($night, $day);
 }
@@ -38,7 +38,7 @@ $day-colors: ();
   $lightness: color.channel($night, 'lightness', $space: hsl);
   $saturation: color.channel($night, 'saturation', $space: hsl);
   $day: color.change($night,
-    $lightness: math.clamp(19%, 99% - $lightness, 42%),
+    $lightness: math.clamp(11%, 98% - $lightness, 44%),
     $saturation: math.min(55%, $saturation),
     $space: hsl);
   @return pair($night, $day);
@@ -47,14 +47,14 @@ $day-colors: ();
 @function line($night) {
   $lightness: color.channel($night, 'lightness', $space: hsl);
   $saturation: color.channel($night, 'saturation', $space: hsl);
-  $day-lightness: math.clamp(50%, 94% - $lightness * .56, 90%);
+  $day-lightness: math.clamp(48%, 93% - $lightness * .52, 88%);
   @if color.alpha($night) < 1 {
     // Translucent outlines composite over a light surface in day mode.
-    $day-lightness: math.min(45%, $day-lightness);
+    $day-lightness: math.min(42%, $day-lightness);
   }
   @return pair($night, color.change($night,
     $lightness: $day-lightness,
-    $saturation: math.clamp(22%, $saturation, 56%),
+    $saturation: math.min(46%, $saturation),
     $space: hsl));
 }
 
@@ -62,48 +62,69 @@ $day-colors: ();
   @if color.alpha($night) == 1 { @return $night; }
   $lightness: color.channel($night, 'lightness', $space: hsl);
   @if $lightness > 80% { @return $night; }
-  @return pair($night, color.change($night, $alpha: color.alpha($night) * .55));
+  @return pair($night, color.change($night, $alpha: color.alpha($night) * .42));
 }
 
 @mixin day-colors {
   :root[data-theme='night'],
   :root:not([data-theme]) {
-    --appearance-text: #f1f5f9;
-    --appearance-muted: #94a3b8;
-    --appearance-border: rgba(255, 255, 255, .09);
-    --appearance-surface: #111622;
-    --appearance-card: #131826;
-    --appearance-field: #0a0d14;
-    --appearance-card-shadow: 0 14px 36px rgba(0, 0, 0, .28);
-    --appearance-control: #182032;
-    --appearance-control-hover: #212c44;
-    --appearance-accent: #818cf8;
-    --appearance-positive: #34d399;
-    --appearance-positive-surface: rgba(16, 185, 129, .14);
-    --appearance-error: #fb7185;
-    --appearance-warning: #fbbf24;
-    --muted: #94a3b8;
+    --appearance-text: #f5f5f7;
+    --appearance-muted: #98989d;
+    --appearance-border: rgba(255, 255, 255, .1);
+    --appearance-surface: #141416;
+    --appearance-card: #1c1c1e;
+    --appearance-field: #121214;
+    --appearance-card-shadow: 0 12px 32px rgba(0, 0, 0, .36);
+    --appearance-control: #2c2c2e;
+    --appearance-control-hover: #3a3a3c;
+    --appearance-accent: #0a84ff;
+    --appearance-positive: #30d158;
+    --appearance-positive-surface: rgba(48, 209, 88, .15);
+    --appearance-error: #ff453a;
+    --appearance-warning: #ff9f0a;
+    --muted: #98989d;
   }
 
   :root[data-theme='day'] {
     color-scheme: light;
-    --appearance-text: #0f172a;
-    --appearance-muted: #526077;
-    --appearance-border: rgba(15, 23, 42, .11);
-    --appearance-surface: #f6f8fc;
+    --appearance-text: #1d1d1f;
+    --appearance-muted: #6e6e73;
+    --appearance-border: rgba(60, 60, 67, .13);
+    --appearance-surface: #f2f2f7;
     --appearance-card: #ffffff;
     --appearance-field: #ffffff;
-    --appearance-card-shadow: 0 10px 28px rgba(15, 23, 42, .07);
-    --appearance-control: #eef2ff;
-    --appearance-control-hover: #e0e7ff;
-    --appearance-accent: #4f46e5;
-    --appearance-positive: #059669;
-    --appearance-positive-surface: #ecfdf5;
-    --appearance-error: #dc2626;
-    --appearance-warning: #d97706;
-    --muted: #526077;
+    --appearance-card-shadow: 0 8px 24px rgba(0, 0, 0, .06);
+    --appearance-control: #efeff4;
+    --appearance-control-hover: #e5e5ea;
+    --appearance-accent: #007aff;
+    --appearance-positive: #248a3d;
+    --appearance-positive-surface: rgba(52, 199, 89, .12);
+    --appearance-error: #d70015;
+    --appearance-warning: #c93400;
+    --muted: #6e6e73;
     @each $pair, $name in $day-colors {
       #{$name}: #{list.nth($pair, 2)};
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .topbar, .sidebar, .composer-wrap, .login-card, .pairing-dialog,
+    .model-config-popover, .permission-mode-popover, .custom-select-menu,
+    .new-session-dialog, .run-details-sheet, .tool-purpose, .session-notice {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    :root[data-theme='night'],
+    :root:not([data-theme]) {
+      --appearance-border: rgba(255, 255, 255, .24);
+      --appearance-muted: #c7c7cc;
+    }
+    :root[data-theme='day'] {
+      --appearance-border: rgba(60, 60, 67, .28);
+      --appearance-muted: #3a3a3c;
     }
   }
 }

@@ -1510,8 +1510,8 @@ test('message metadata stays in a fixed sibling row outside the bubble', async (
   assert.match(stylesSource, /&\.user::before,\s*&\.assistant::before/);
   assert.match(stylesSource, /&\.user\s*\{[\s\S]*?border-radius:\s*18px 18px 5px 18px;/);
   assert.match(stylesSource, /&\.assistant\s*\{[\s\S]*?border-radius:\s*18px 18px 18px 5px;/);
-  assert.match(stylesSource, /--bubble-tail-color:\s*#2b55a3;[\s\S]*?var\(--bubble-tail-color\) 82%/);
-  assert.match(stylesSource, /--bubble-tail-color:\s*#\{appearance\.pair\(#131925, #f1f5fb\)\};[^}]*color:\s*appearance\.text\(#c8d1df\);\s*background:\s*var\(--bubble-tail-color\);/);
+  assert.match(stylesSource, /--bubble-tail-color:\s*#0071e3;[\s\S]*?var\(--bubble-tail-color\) 82%/);
+  assert.match(stylesSource, /--bubble-tail-color:\s*#\{appearance\.pair\(#1c1c1e, #e9e9eb\)\};[^}]*color:\s*appearance\.text\(#f5f5f7\);\s*background:\s*var\(--bubble-tail-color\);/);
   assert.doesNotMatch(stylesSource, /&\.assistant\s*\{[^}]*border:\s*1px/);
   assert.match(stylesSource, /&\.user::before,\s*&\.assistant::before\s*\{[\s\S]*?background:\s*var\(--bubble-tail-color\);/);
   assert.match(stylesSource, /\.message-list-content\s*>\s*:last-child\s*\{\s*margin-bottom:\s*0;/);
@@ -1526,7 +1526,7 @@ test('mobile controls suppress transient tap rectangles without hiding keyboard 
   assert.match(interactionSource, /:root\s*\{\s*-webkit-tap-highlight-color:\s*transparent;/);
   assert.match(interactionSource, /:where\(button, a\[href\], summary,[\s\S]*?touch-action:\s*manipulation;/);
   assert.match(interactionSource, /&:focus:not\(:focus-visible\)\s*\{\s*outline:\s*none;\s*\}/);
-  assert.match(stylesSource, /\.icon-button\s*\{[\s\S]*?&:focus-visible\s*\{\s*outline:\s*2px solid appearance\.line\(#6798ff\);/);
+  assert.match(stylesSource, /\.icon-button\s*\{[\s\S]*?&:focus-visible\s*\{\s*outline:\s*2px solid appearance\.line\(#0a84ff\);/);
   assert.match(stylesSource, /\.environment-picker-select\.custom-select\.open \.custom-select-trigger svg\s*\{\s*stroke:\s*appearance\.text\(#77869d\);/);
 });
 
@@ -1537,7 +1537,7 @@ test('file-change action suppresses touch flash while retaining keyboard focus',
     /\.message-change-summary\s*\{[\s\S]*?&\.interactive\s*\{[^}]*background:\s*transparent;/,
   );
   assert.match(stylesSource, /&\.interactive:focus-visible\s*\{[^}]*background:\s*transparent;/);
-  assert.match(stylesSource, /&\.interactive:focus-visible\s*\{\s*outline:\s*2px solid appearance\.line\(#6798ff\);/);
+  assert.match(stylesSource, /&\.interactive:focus-visible\s*\{\s*outline:\s*2px solid appearance\.line\(#0a84ff\);/);
 });
 
 test('message presentation equality skips unchanged polling snapshots', () => {

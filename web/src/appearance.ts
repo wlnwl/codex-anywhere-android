@@ -7,7 +7,7 @@ let current: Appearance = 'night';
 function applyAppearance(appearance: Appearance) {
   document.documentElement.dataset.theme = appearance;
   document.querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', appearance === 'day' ? '#f6f8fc' : '#090b10');
+    ?.setAttribute('content', appearance === 'day' ? '#f2f2f7' : '#0b0b0d');
 }
 
 export function initializeAppearance() {

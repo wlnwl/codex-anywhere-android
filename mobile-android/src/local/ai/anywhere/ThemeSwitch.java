@@ -65,8 +65,8 @@ final class ThemeSwitch extends View {
             return;
         }
         animator = ValueAnimator.ofFloat(position, target);
-        animator.setDuration(Math.max(100L, Math.round(DURATION_MS * Math.abs(target - position))));
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.setDuration(Math.max(100L, Math.round(420L * Math.abs(target - position))));
+        animator.setInterpolator(new android.view.animation.PathInterpolator(.32f, .72f, 0f, 1f));
         animator.addUpdateListener(animation -> {
             position = (float) animation.getAnimatedValue();
             invalidate();
@@ -107,33 +107,33 @@ final class ThemeSwitch extends View {
     }
 
     private void drawTrack(Canvas canvas) {
-        paint.setColor(blend(0xff172131, 0xffded0b6, position));
+        paint.setColor(blend(0xff1c1c1e, 0xffe5e5ea, position));
         canvas.drawRoundRect(TRACK, 18, 18, paint);
-        paint.setColor(blend(0xff0a101d, 0xffc3af8c, position));
+        paint.setColor(blend(0xff141416, 0xffd8d8de, position));
         canvas.drawRoundRect(4, 7, 72, 39, 16, 16, paint);
-        paint.setColor(blend(0xff111c2c, 0xfff0e2c6, position));
-        canvas.drawRoundRect(5, 10, 71, 40, 15, 15, paint);
+        paint.setColor(blend(0xff1c1c1e, 0xffe9e9ef, position));
+        canvas.drawRoundRect(5, 9, 71, 40, 15, 15, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(isFocused() ? 1.6f : .8f);
         paint.setColor(isFocused() ? (day ? AppPalette.DAY.accent : AppPalette.NIGHT.accent)
-                : blend(0xff43516a, 0xffbfae95, position));
+                : blend(0xff38383a, 0xffd1d1d6, position));
         canvas.drawRoundRect(TRACK, 18, 18, paint);
         paint.setStyle(Paint.Style.FILL);
     }
 
     private void drawThumb(Canvas canvas, float center) {
-        paint.setColor(0x36000000);
-        canvas.drawCircle(center, CENTER_Y + 2.6f, 15.4f, paint);
-        paint.setColor(0x24000000);
-        canvas.drawCircle(center, CENTER_Y + 3.7f, 15.4f, paint);
-        paint.setColor(blend(0xff607490, 0xffb49a65, position));
-        canvas.drawCircle(center, CENTER_Y + .7f, 14.8f, paint);
-        paint.setColor(blend(0xff293952, 0xfffff6dc, position));
-        canvas.drawCircle(center, CENTER_Y - .7f, 14.2f, paint);
+        paint.setColor(0x28000000);
+        canvas.drawCircle(center, CENTER_Y + 2.2f, 15.2f, paint);
+        paint.setColor(0x16000000);
+        canvas.drawCircle(center, CENTER_Y + 3.2f, 15.2f, paint);
+        paint.setColor(blend(0xff48484a, 0xffe5e5ea, position));
+        canvas.drawCircle(center, CENTER_Y + .4f, 14.6f, paint);
+        paint.setColor(blend(0xff3a3a3c, 0xffffffff, position));
+        canvas.drawCircle(center, CENTER_Y - .5f, 14.2f, paint);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(.7f);
-        paint.setColor(blend(0xff758ba8, 0xfffffcf1, position));
-        canvas.drawCircle(center, CENTER_Y - .7f, 13.7f, paint);
+        paint.setStrokeWidth(.6f);
+        paint.setColor(blend(0xff545456, 0xffffffff, position));
+        canvas.drawCircle(center, CENTER_Y - .5f, 13.8f, paint);
         paint.setStyle(Paint.Style.FILL);
     }
 
@@ -141,7 +141,7 @@ final class ThemeSwitch extends View {
         float alpha = moon ? 1f - smoothStep(.17f, .61f, position) : smoothStep(.39f, .83f, position);
         if (alpha < .01f) return;
         float spread = moon ? smoothStep(.07f, .65f, position) : 1f - smoothStep(.35f, .93f, position);
-        int color = moon ? 0xffe3edff : 0xffaf6504;
+        int color = moon ? 0xfff5f5f7 : 0xffff9500;
         paint.setAntiAlias(false);
         for (int row = 0; row < icon.length; row++) {
             for (int column = 0; column < icon[row].length(); column++) {
