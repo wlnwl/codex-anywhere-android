@@ -1,5 +1,6 @@
 import { publicError } from '../shared/protocol.js';
 import type { AgentChannels } from './agent-channels.js';
+import { botArkTurnTimeout } from './botark-native.js';
 import type { CollaborationBoard } from './collaboration-board.js';
 
 /** API workers use the same durable claims and dependency checks as signed connectors. */
@@ -31,7 +32,7 @@ export class ApiTaskRunner {
       this.changed();
       const id = channel.id;
       const run = async () => {
-        const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(5 * 60_000)]);
+        const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(botArkTurnTimeout(channel, 5 * 60_000))]);
         let status = 'completed';
         let result: string;
         try {

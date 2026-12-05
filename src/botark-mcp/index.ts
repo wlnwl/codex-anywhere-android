@@ -18,7 +18,7 @@ function toolError(error: unknown) {
   return { isError: true, content: [{ type: 'text' as const, text: message }] };
 }
 
-export function createBotArkMcpServer(fetcher = fetch) {
+export function createBotArkMcpServer(fetcher?: typeof fetch) {
   const server = new McpServer({ name: 'botark', version: '1.0.0' }, {
     instructions: 'Use list_assistants to find the requested assistant on this PC. Use its current botId and accountId. When there are several matching accounts, use the one requested or ask which one to use. Send only the material the user intends to share with that assistant.',
   });

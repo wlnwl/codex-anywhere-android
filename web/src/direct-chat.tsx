@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { DIRECT_TEXT_LIMIT, type DirectChannel, type DirectHistory, type DirectTurn } from '../../src/shared/direct-chat';
 import { directChannelSource, type DirectRequest } from './direct-channels';
+import { botArkReplyError } from './botark-reply-error';
 import { formatDate, makeId } from './app-utils';
 import { MessageMarkdown } from './message-markdown';
 import { SidebarIcon } from './ui-components';
@@ -142,7 +143,8 @@ export default function DirectChat({ channel, channelsLoaded, directoryError, on
             <div className="direct-reply"><span className="direct-meta">{name}</span>
               {turn.status === 'completed' ? <div className="message assistant"><MessageMarkdown text={turn.reply || ''} /></div>
                 : turn.status === 'pending' ? <span className="direct-pending">{t('已送达中继，等待助手回复…', 'Received by relay. Waiting for a reply…')}</span>
-                  : <div className="message error">{t('本次回复失败', 'Reply failed')} · {errorText(turn.error || t('未返回错误原因', 'No reason supplied'))}</div>}
+                  : <div className="message error">{t('本次回复失败', 'Reply failed')} · {botArkReplyError(turn.error ?? '', channel.provider)
+                    ?? errorText(turn.error || t('未返回错误原因', 'No reason supplied'))}</div>}
             </div>
           </Fragment>)}
         </div>

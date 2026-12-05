@@ -1,5 +1,5 @@
 import { pairBotArk, refreshBotArk, type BotArkPairing } from './botark-pairing.js';
-import { botArkMode, botArkNodes, requestedBotArkNode } from './botark-native.js';
+import { botArkMode, botArkNodes, botArkTurnTimeout, requestedBotArkNode } from './botark-native.js';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -448,7 +448,8 @@ export function createBridgeServer(options: BridgeServerOptions = {}) {
                 const channel = visible.find(c => c.id === payload.channelId);
                 if (!channel) throw new Error('direct_channel_unavailable');
                 data = action === 'direct.history' ? directChats.history(actor, channel.id, payload.before) :
-                  { turn: directChats.send(actor, channel.id, payload.clientMessageId, payload.text, channelBusy(channel.id)) };
+                  { turn: directChats.send(actor, channel.id, payload.clientMessageId, payload.text,
+                    channelBusy(channel.id), botArkTurnTimeout(channel, 8 * 60_000)) };
               }
             } else if (action === 'device.rename') {
               if (accounts && meta.account?.role !== 'owner') throw new Error('account_forbidden');

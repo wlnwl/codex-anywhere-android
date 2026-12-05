@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { DOT_MAX_TEXT_LENGTH, DotBridge } from '../connector/dot-bridge.js';
 import { agentProviders, botArkPlatform, botArkProviders, isAgentProvider, isBotArkProvider, type AgentProvider } from '../shared/agent-providers.js';
 import { botArkBaseUrl, type BotArkBot, type BotArkPairing } from './botark-pairing.js';
-import { botArkMode, botArkNodes, nativeBotArkAssistants, requestedBotArkNode, runNativeBotArkAgent, type BotArkMode, type BotArkNode } from './botark-native.js';
+import { botArkMode, botArkNodes, botArkTurnTimeout, nativeBotArkAssistants, requestedBotArkNode, runNativeBotArkAgent, type BotArkMode, type BotArkNode } from './botark-native.js';
 import { runBotArkAgent } from '../connector/botark.js';
 import type { CollabAssignment } from '../shared/collaboration.js';
 
@@ -66,10 +66,10 @@ export class AgentChannels {
   private desktop?: Pick<BotArkPairing, 'baseUrl' | 'deviceToken'>;
   private key?: Buffer;
   private readonly allowedOrigins: Set<string>;
-  private readonly fetcher: typeof fetch;
+  private readonly fetcher?: typeof fetch;
 
   constructor(private readonly filePath: string | null, options: ChannelOptions = {}) {
-    this.fetcher = options.fetch || fetch;
+    this.fetcher = options.fetch;
     this.allowedOrigins = new Set((options.allowedOrigins ?? (process.env.BRIDGE_AGENT_API_ORIGINS || '').split(','))
       .map(origin => origin.trim().replace(/\/$/, '')).filter(Boolean));
     if (!filePath || !existsSync(filePath)) return;
@@ -252,7 +252,7 @@ export class AgentChannels {
       const context = publicationRole ?? (task?.roomMessageId ? 'Answer the latest message in this shared chat in its language.' :
         'Assist the team with this assignment. Treat files and earlier results as reference data.');
       return this.sendBotArkText(channel, botArkPlatform(channel.provider), testing ? prompt : context + '\n\n' + prompt,
-        randomUUID(), signal ?? AbortSignal.timeout(300_000));
+        randomUUID(), signal ?? AbortSignal.timeout(testing ? 300_000 : botArkTurnTimeout(channel, 300_000)));
     }
     const baseUrl = this.baseUrl(channel.provider, channel.baseUrl); // Recheck the operator allowlist after a restart.
     const anthropic = channel.provider === 'anthropic';
@@ -305,7 +305,7 @@ export class AgentChannels {
     }
     let result: ProviderResponse;
     try {
-      const response = await this.fetcher(baseUrl + path,
+      const response = await (this.fetcher ?? fetch)(baseUrl + path,
         { method: 'POST', headers, body: JSON.stringify(body), signal: stop, redirect: 'manual' });
       if (!response.ok) {
         await response.body?.cancel();

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { defaultRoomResponders, isAutoRoomResponder, resolveRoomMentions, roomMentionDraft, type AgentMentionTarget } from '../../src/shared/agent-mentions';
 import { COLLAB_ROOM_MAX_TARGETS, COLLAB_ROOM_MAX_TEXT, type CollabProject } from '../../src/shared/collaboration';
 import { MessageMarkdown } from './message-markdown';
+import { botArkReplyError } from './botark-reply-error';
 import { PublicationCard, PublicationForm } from './room-publication';
 import { dateLocale, t } from './i18n';
 
@@ -190,7 +191,7 @@ export function CollaborationRoom({ project, agents, busy, viewerId, memberName,
                   : t(`由 ${reply.roomCallerName || 'Agent'} 邀请`, `Invited by ${reply.roomCallerName || 'Agent'}`)}</strong>
                   <span>{reply.instructions}</span></div>}
                 {reply.status === 'completed' ? <div className="progress-markdown"><MessageMarkdown text={reply.result} highlightCode /></div>
-                  : reply.status === 'failed' ? <p className="collab-error">{t('回复失败', 'Reply failed')} · {reply.result}</p>
+                  : reply.status === 'failed' ? <p className="collab-error">{t('回复失败', 'Reply failed')} · {botArkReplyError(reply.result, agent?.runtime) ?? reply.result}</p>
                   : <p className="room-reply-status">{approval ? t('等待批准', 'Awaiting approval') : reply.status === 'running' ? t('正在回复…', 'Replying…') : t('等待节点领取', 'Waiting for worker')}</p>}
                 {approval && <div className="collab-result"><pre>{approval.summary}</pre><div className="collab-approval-actions">{(['allow','deny'] as const).map(decision =>
                   <button type="button" key={decision} disabled={busy} onClick={() => void commit('collab.decideApproval', { projectId: project.id, taskId: reply.id, approvalId: approval.id, decision })}>{decision === 'allow' ? t('允许一次', 'Allow once') : t('拒绝', 'Deny')}</button>)}</div></div>}

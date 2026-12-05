@@ -1,9 +1,18 @@
 import { readFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { json } from 'node:stream/consumers';
 import { isBotArkPlatform } from '../shared/agent-providers.js';
 import type { BotArkBot } from './botark-pairing.js';
 
 export type BotArkMode = 'cloud' | 'desktop';
 export type BotArkNode = 'cloud' | 'windows';
+const nativeDotTurnMs = 8 * 60_000 + 30_000;
+type NativeTurn = { botId: string; accountId: string; platform: BotArkBot['platform']; text: string; requestId: string };
+
+export function botArkTurnTimeout(channel: { provider: string; botArkMode?: BotArkMode }, fallbackMs: number) {
+  return channel.provider === 'botark-dot' && channel.botArkMode === 'cloud' ? nativeDotTurnMs : fallbackMs;
+}
 
 export function botArkNodes(): Partial<Record<BotArkNode, string>> {
   const nodes: Partial<Record<BotArkNode, string>> = {};
@@ -26,7 +35,28 @@ export function requestedBotArkNode(value: unknown = 'cloud'): BotArkNode {
   return value;
 }
 
-async function callNative(node: BotArkNode, path: string, fetcher: typeof fetch, signal: AbortSignal, body?: object) {
+type NativeResponse = Pick<Response, 'status' | 'ok' | 'json'>;
+
+// Native turns reply only when finished. Use the caller's deadline for the whole POST,
+// including response headers, and never retry a message whose delivery is uncertain.
+function postNativeTurn(url: URL, headers: Record<string, string>, body: string, signal: AbortSignal) {
+  const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  return new Promise<NativeResponse>((resolve, reject) => {
+    const req = request(url, { method: 'POST', headers, signal, agent: false }, response => {
+      const status = response.statusCode ?? 0;
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        response.destroy();
+        reject(new Error('botark_cloud_unreachable'));
+        return;
+      }
+      resolve({ status, ok: status >= 200 && status < 300, json: () => json(response) });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+async function callNative(node: BotArkNode, path: string, fetcher: typeof fetch | undefined, signal: AbortSignal, turn?: NativeTurn) {
   const prefix = node === 'windows' ? 'BRIDGE_BOTARK_WINDOWS_NATIVE_' : 'BRIDGE_BOTARK_NATIVE_';
   let url: URL;
   try { url = new URL(process.env[prefix + 'URL'] || ''); }
@@ -38,18 +68,29 @@ async function callNative(node: BotArkNode, path: string, fetcher: typeof fetch,
   try { token = (await readFile(process.env[prefix + 'TOKEN_FILE'] || '', 'utf8')).trim(); }
   catch { throw new Error('botark_cloud_config_invalid'); }
   if (token.length < 32 || /[^!-~]/.test(token)) throw new Error('botark_cloud_config_invalid');
-  let response: Response;
+  const endpoint = new URL(path, url);
+  const headers = { authorization: 'Bearer ' + token, ...(turn && { 'content-type': 'application/json' }) };
+  let response: NativeResponse;
+  let raw: unknown;
   try {
-    response = await fetcher(url.origin + path, {
-      method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + token, ...(body && { 'content-type': 'application/json' }) },
-      ...(body && { body: JSON.stringify(body) }), signal, redirect: 'error',
-    });
-  } catch {
+    response = turn && !fetcher
+      ? await postNativeTurn(endpoint, headers, JSON.stringify(turn), signal)
+      : await (fetcher ?? fetch)(endpoint.href, {
+        method: turn ? 'POST' : 'GET', headers, ...(turn && { body: JSON.stringify(turn) }), signal, redirect: 'error',
+      });
+    raw = await response.json().catch(() => null);
+    signal.throwIfAborted();
+  } catch (error) {
+    if (turn) {
+      const reason = signal.aborted ? signal.reason : error;
+      if (reason instanceof Error && reason.name === 'TimeoutError') {
+        throw new Error(turn.platform === 'dot' ? 'botark_dot_reply_timeout' : 'botark_reply_timeout');
+      }
+      if (signal.aborted || (reason instanceof Error && reason.name === 'AbortError')) throw new Error('botark_native_turn_aborted');
+    }
     signal.throwIfAborted();
     throw new Error('botark_cloud_unreachable');
   }
-  const raw: unknown = await response.json().catch(() => null);
-  signal.throwIfAborted();
   const packet = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
   if (!response.ok) {
     const code = packet?.error;
@@ -59,7 +100,7 @@ async function callNative(node: BotArkNode, path: string, fetcher: typeof fetch,
   return packet;
 }
 
-export async function nativeBotArkAssistants(node: BotArkNode, fetcher: typeof fetch) {
+export async function nativeBotArkAssistants(node: BotArkNode, fetcher?: typeof fetch) {
   const packet = await callNative(node, '/v1/assistants', fetcher, AbortSignal.timeout(15_000));
   if (typeof packet.ready !== 'boolean' || !Array.isArray(packet.bots)) throw new Error('botark_cloud_invalid_response');
   const bots: BotArkBot[] = packet.bots.map((row: Record<string, unknown> | null) => {
@@ -73,9 +114,8 @@ export async function nativeBotArkAssistants(node: BotArkNode, fetcher: typeof f
   return { ready: packet.ready, bots };
 }
 
-export async function runNativeBotArkAgent(node: BotArkNode, turn: {
-  botId: string; accountId: string; platform: BotArkBot['platform']; text: string; requestId: string;
-}, signal: AbortSignal, fetcher: typeof fetch): Promise<string> {
+export async function runNativeBotArkAgent(node: BotArkNode, turn: NativeTurn,
+  signal: AbortSignal, fetcher?: typeof fetch): Promise<string> {
   const packet = await callNative(node, '/v1/turns', fetcher, signal, turn);
   if (typeof packet.text !== 'string' || !packet.text.trim()) throw new Error('botark_cloud_invalid_response');
   return packet.text;

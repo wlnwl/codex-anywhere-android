@@ -92,7 +92,7 @@ export class DirectChats {
     return { turns: rows.slice(start, end), hasMore: start > 0 };
   }
 
-  send(accountId: string, channelId: string, clientMessageId: unknown, text: unknown, occupied: boolean) {
+  send(accountId: string, channelId: string, clientMessageId: unknown, text: unknown, occupied: boolean, timeoutMs = 8 * 60_000) {
     if (typeof clientMessageId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(clientMessageId))
       throw new Error('direct_message_id_invalid');
     if (typeof text !== 'string' || !text.trim() || text.length > DIRECT_TEXT_LIMIT)
@@ -111,7 +111,7 @@ export class DirectChats {
     this.changed(accountId, channelId);
     if (turn.status === 'failed') return turn;
 
-    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(8 * 60_000)]);
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(timeoutMs)]);
     const finish = async () => {
       let result: DirectTurn;
       try {
@@ -121,11 +121,10 @@ export class DirectChats {
         if (Buffer.byteLength(JSON.stringify(result)) + 1 > pageBytes) throw new Error('direct_reply_too_large');
       } catch (error) {
         const message = error instanceof Error ? error.message : '';
-        const code = signal.aborted
-          ? 'direct_delivery_unknown'
-          : /^(?:botark|agent|direct)_[a-z0-9_]{1,96}$/.test(message)
-            ? message
-            : 'direct_send_failed';
+        let code = /^(?:botark|agent|direct)_[a-z0-9_]{1,96}$/.test(message) ? message : 'direct_send_failed';
+        if (signal.aborted && code !== 'botark_dot_reply_timeout' && code !== 'botark_reply_timeout' && code !== 'botark_native_turn_aborted') {
+          code = 'direct_delivery_unknown';
+        }
         result = { ...turn, status: 'failed', error: code, updatedAt: Date.now() };
       }
       try {
