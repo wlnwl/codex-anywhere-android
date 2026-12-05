@@ -12,6 +12,7 @@ import { ApiTaskRunner } from '../src/server/api-task-runner.js';
 import { botArkTurnTimeout } from '../src/server/botark-native.js';
 import { CollaborationBoard } from '../src/server/collaboration-board.js';
 import { DirectChats } from '../src/server/direct-chats.js';
+import { botArkReplyError } from '../web/src/botark-reply-error.js';
 
 async function nativeFixture(t: TestContext, handle: RequestListener) {
   const directory = await mkdtemp(join(tmpdir(), 'dot-deadline-'));
@@ -135,4 +136,6 @@ test('non-dot native assistant timeouts map to botark_reply_timeout instead of r
     id: 'muse-bot', accountId: 'muse-account', platform: 'meta-muse', name: 'Muse', accountName: 'Muse', status: 'online',
   });
   await assert.rejects(channels.runDirect(muse.id, 'hi', 'muse-req', AbortSignal.timeout(5)), { message: 'botark_reply_timeout' });
+  assert.match(botArkReplyError('This operation was aborted') ?? '', /服务重启|连接中断/);
+  assert.match(botArkReplyError('botark_native_turn_aborted') ?? '', /服务重启|连接中断/);
 });
