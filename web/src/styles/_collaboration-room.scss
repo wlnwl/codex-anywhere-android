@@ -32,7 +32,8 @@
 .workspace-brand h1 { margin: 0; font-size: 15px; font-weight: 600; }
 .workspace-back { gap: 5px; text-decoration: none; font-size: 13px; color: var(--workspace-muted); }
 .workspace-page .collab-body { width: min(100%, 1320px); padding: 14px 20px 18px; margin: 0 auto; box-sizing: border-box; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.workspace-page .collab-body > :not(.project-room) { flex: none; }
+.workspace-page .collab-body > * { flex: none; }
+.workspace-page .collab-body > :has(> .project-room):not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .workspace-page .collab-project-nav { flex: none; margin: 0 0 12px; align-items: end; justify-content: start; gap: 10px; }
 .workspace-page .collab-project-nav label { flex: 0 1 320px; font-size: 12px; color: var(--workspace-muted); }
 .workspace-page .collab-project-nav select { color: var(--appearance-text, #e8effa); font-weight: 650; }
@@ -162,7 +163,7 @@
   .workspace-page .workspace-tabs button { padding: 5px 2px; }
   .room-heading { padding: 6px 10px; }
   .room-composer { margin: 0 6px 6px; padding: 6px 8px; }
-  .workspace-page .room-composer textarea { height: 40px; min-height: 36px; max-height: min(84px, 20vh); }
+  .workspace-page .room-composer textarea { height: auto; min-height: 40px; max-height: min(84px, 20vh); }
 }
 html[data-keyboard-open='true'] .workspace-page {
   @media (max-width: 740px) {
@@ -173,7 +174,7 @@ html[data-keyboard-open='true'] .workspace-page {
     .workspace-tabs button { padding: 5px 2px; }
     .room-heading { padding: 6px 10px; }
     .room-composer { margin: 0 6px 6px; padding: 6px 8px; }
-    .room-composer textarea { height: 40px; min-height: 36px; max-height: min(84px, 20vh); }
+    .room-composer textarea { height: auto; min-height: 40px; max-height: min(84px, 20vh); }
   }
   .room-composer textarea { max-height: min(112px, 24vh); }
 }
