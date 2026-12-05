@@ -1,4 +1,12 @@
-export type AgentMentionTarget = { id: string; name: string; roomName?: string; aliases: readonly string[]; webSearch?: boolean };
+export type AgentMentionTarget = { id: string; name: string; roomName?: string; aliases: readonly string[]; runtime?: string; webSearch?: boolean };
+
+export function isAutoRoomResponder(agent: Pick<AgentMentionTarget, 'runtime'>) {
+  return agent.runtime === 'botark-muse' || agent.runtime === 'botark-dot';
+}
+
+export function defaultRoomResponders<T extends Pick<AgentMentionTarget, 'runtime'>>(agents: readonly T[], limit: number) {
+  return agents.filter(isAutoRoomResponder).slice(0, limit);
+}
 
 function normalizeLabel(value: string) {
   return value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');

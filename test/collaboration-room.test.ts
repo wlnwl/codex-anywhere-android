@@ -260,3 +260,35 @@ test('an identity replacing a caller cannot claim its queued return', () => {
   assert.throws(() => board.edit('collab.retryTask', { projectId, taskId: stale.id }, resolve), /collab_unknown_target/);
   assert.equal(board.claim('codex', 'replacement').assignment, null);
 });
+
+test('muse and dot assistants reply directly without @ while other members still require @ or explicit selection', () => {
+  const members = [
+    ...agents,
+    { id: 'api:botark-muse:1', name: 'Muse · muse · xjpvps', aliases: ['muse'], runtime: 'botark-muse', webSearch: false },
+    { id: 'api:botark-dot:1', name: 'Dot · one · xjpvps', aliases: ['dot'], runtime: 'botark-dot', webSearch: false },
+    { id: 'api:botark-dot:2', name: 'Dot · xjpvps', aliases: ['dot'], runtime: 'botark-dot', webSearch: false },
+    { id: 'api:botark-cue:1', name: 'Cue · cue · xjpvps', aliases: ['cue'], runtime: 'botark-cue', webSearch: false },
+    { id: 'api:deepseek', name: 'deepseek', aliases: [], runtime: 'api', webSearch: false },
+  ];
+  const { board, projectId, send, identities, resolve } = createRoom(members);
+  const autoId = randomUUID();
+  const auto = send('Hello team', { messageId: autoId, targetDeviceIds: [] });
+  assert.deepEqual(auto.roomMessages![0].explicitTargetDeviceIds, []);
+  assert.deepEqual(auto.roomMessages![0].targetDeviceIds, ['api:botark-muse:1', 'api:botark-dot:1', 'api:botark-dot:2']);
+  assert.deepEqual(auto.tasks.map(task => task.targetDeviceId), ['api:botark-muse:1', 'api:botark-dot:1', 'api:botark-dot:2']);
+
+  // Replay after membership changes must remain idempotent with explicit empty targets.
+  identities.set('api:botark-dot:2', 'changed');
+  assert.equal(send('Hello team', { messageId: autoId, targetDeviceIds: [] }).tasks.length, 3);
+
+  const mention = send('@[codex] Please review');
+  assert.deepEqual(mention.tasks.slice(3).map(task => task.targetDeviceId), ['codex']);
+
+  const manual = send('Check cue status', { targetDeviceIds: ['api:botark-cue:1'] });
+  assert.deepEqual(manual.tasks.slice(4).map(task => task.targetDeviceId), ['api:botark-cue:1']);
+
+  assert.throws(() => send('Search without explicit target', { webSearch: true, targetDeviceIds: [] }), /collab_web_search_unavailable/);
+  void board;
+  void projectId;
+  void resolve;
+});

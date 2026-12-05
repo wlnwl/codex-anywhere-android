@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { resolveRoomMentions, roomMentionDraft, type AgentMentionTarget } from '../../src/shared/agent-mentions';
+import { defaultRoomResponders, isAutoRoomResponder, resolveRoomMentions, roomMentionDraft, type AgentMentionTarget } from '../../src/shared/agent-mentions';
 import { COLLAB_ROOM_MAX_TARGETS, COLLAB_ROOM_MAX_TEXT, type CollabProject } from '../../src/shared/collaboration';
 import { MessageMarkdown } from './message-markdown';
 import { PublicationCard, PublicationForm } from './room-publication';
@@ -62,6 +62,7 @@ export function CollaborationRoom({ project, agents, busy, viewerId, memberName,
   }
   const invited = [...new Set([...selected, ...mentions])];
   const targets = agents.filter(agent => invited.includes(agent.id));
+  const autoTargets = invited.length ? [] : defaultRoomResponders(agents, COLLAB_ROOM_MAX_TARGETS);
   if (invited.length > COLLAB_ROOM_MAX_TARGETS) problem = t(`一条消息最多邀请 ${COLLAB_ROOM_MAX_TARGETS} 个成员。`, `Invite up to ${COLLAB_ROOM_MAX_TARGETS} members per message.`);
   const searchAvailable = !problem && targets.length === invited.length && targets.length > 0 && targets.every(agent => agent.webSearch);
   const canSend = !busy && !sending && !!text.trim() && !problem && targets.length === invited.length;
@@ -213,10 +214,14 @@ export function CollaborationRoom({ project, agents, busy, viewerId, memberName,
             aria-label={t('取消侧栏邀请 ', 'Remove roster invitation for ') + name}>@{name} ×</button>
             : <span key={id} title={t('正文中提及的成员', 'Mentioned in the message')}>@{name}</span>;
         })}</div>}
+        {!invited.length && !!autoTargets.length && <div className="room-targets room-targets-auto" aria-label={t('默认直接回答的助手', 'Assistants replying without @')}>
+          <span className="room-targets-label">{t('无需 @ 直接回答：', 'Direct reply without @:')}</span>
+          {autoTargets.map(agent => <span key={agent.id} title={t('未 @ 其他成员时自动回复', 'Replies automatically unless you @ someone else')}>{agent.name}</span>)}
+        </div>}
         {targets.some(agent => agent.id.startsWith('api:')) && <p className="collab-help">{t('本条消息和近期讨论将发给选中的模型 API。', 'This message and recent discussion will be sent to the selected model API.')}</p>}
         <div className="room-mention-field"><textarea ref={input} aria-label={t('群消息', 'Group message')} aria-invalid={!!problem} aria-describedby={problem ? hintId : undefined}
           aria-autocomplete="list" aria-controls={draft ? listId : undefined} aria-activedescendant={activeOption ? listId + '-' + activeOption.id : undefined}
-          placeholder={t('发消息，输入 @成员名 邀请成员回复…', 'Message the project. Use @name to invite a member…')} rows={3}
+          placeholder={autoTargets.length ? t('直接发送即可由 Muse / Dot 回答；输入 @成员名 可改邀其他成员…', 'Send to get replies from Muse / Dot directly, or @name to target others…') : t('发消息，输入 @成员名 邀请成员回复…', 'Message the project. Use @name to invite a member…')} rows={3}
           value={text} maxLength={COLLAB_ROOM_MAX_TEXT} readOnly={sending} onChange={event => {
             setText(event.currentTarget.value);
             if (!composing.current) updateDraft(event.currentTarget);
@@ -262,11 +267,11 @@ export function CollaborationRoom({ project, agents, busy, viewerId, memberName,
     </div>
     <aside className={'room-people' + (showPeople ? ' open' : '')} aria-label={t('参与 Agent', 'Room agents')}>
       <div className="room-people-title"><h3>{t('邀请 Agent', 'Invite agents')}</h3><span>{agents.length}</span></div>
-      <p>{t('选中的 Agent 会收到近期讨论，并在这里回复。', 'Selected agents receive the recent discussion and reply here.')}</p>
+      <p>{agents.some(isAutoRoomResponder) ? t('未指定成员时由 Muse 和 Dot 直接回答；其余成员需 @ 或在此点选。', 'Muse and Dot reply directly without @; click or @ other agents to invite them.') : t('选中的 Agent 会收到近期讨论，并在这里回复。', 'Selected agents receive the recent discussion and reply here.')}</p>
       <div className="room-roster">{agents.map(agent => <button type="button" key={agent.id} aria-pressed={selected.includes(agent.id)} title={agent.name}
         disabled={sending || (!invited.includes(agent.id) && invited.length >= COLLAB_ROOM_MAX_TARGETS)} onClick={() => toggleAgent(agent.id)}>
         <span className="room-avatar agent" aria-hidden="true">{[...agent.name][0]}</span>
-        <span className="room-person"><strong>{agent.name}</strong><small><i className={agent.online ? 'online' : ''} />{agent.availability}{agent.webSearch && t(' · 可搜索', ' · Search')}</small></span>
+        <span className="room-person"><strong>{agent.name}</strong><small><i className={agent.online ? 'online' : ''} />{agent.availability}{isAutoRoomResponder(agent) && t(' · 无需 @', ' · Direct')}{agent.webSearch && t(' · 可搜索', ' · Search')}</small></span>
         <span className="room-select-marker" aria-hidden="true">{selected.includes(agent.id) ? '✓' : '+'}</span></button>)}</div>
       {!agents.length && <button type="button" onClick={configure}>{t('配置项目 Agent', 'Configure project agents')}</button>}
       {connectPersonal && <button type="button" onClick={connectPersonal}>{t('连接 BotArk 助手', 'Connect a BotArk assistant')}</button>}

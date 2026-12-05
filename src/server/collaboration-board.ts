@@ -6,7 +6,7 @@ import { parseCollaborationPlan } from '../shared/collaboration-plan.js';
 import type { CollabPublication } from '../shared/collaboration.js';
 import { parsePublicationReview, publicationMemberIssue, publicationPathsOverlap } from '../shared/publication-plan.js';
 import { executePublication, frozenSources, planPublication, proposePublication, publicationRouteIssue, type PubMember, type PublicationSources } from './task-publications.js';
-import { resolveRoomMentions, roomAgentCalls, type AgentMentionTarget } from '../shared/agent-mentions.js';
+import { defaultRoomResponders, resolveRoomMentions, roomAgentCalls, type AgentMentionTarget } from '../shared/agent-mentions.js';
 import { MAX_FRAME_BYTES } from '../shared/protocol.js';
 import { replaceFileSync } from './replace-file.js';
 
@@ -567,14 +567,16 @@ export class CollaborationBoard {
       return { project };
     }
     const members = roomMembers(project, state.bindings[project.id], agents, identityForRoute);
-    const ids = [...new Set([...targets, ...resolveRoomMentions(text, members)])];
-    if (ids.length > COLLAB_ROOM_MAX_TARGETS) throw new Error('collab_room_invalid_targets');
-    const invited = ids.map(target => {
+    const explicitIds = [...new Set([...targets, ...resolveRoomMentions(text, members)])];
+    if (explicitIds.length > COLLAB_ROOM_MAX_TARGETS) throw new Error('collab_room_invalid_targets');
+    const explicit = explicitIds.map(target => {
       const agent = members.find(item => item.id === target);
       if (!agent) throw new Error('collab_unknown_target');
       return agent;
     });
-    if (webSearch && (!invited.length || invited.some(agent => !agent.webSearch))) throw new Error('collab_web_search_unavailable');
+    if (webSearch && (!explicit.length || explicit.some(agent => !agent.webSearch))) throw new Error('collab_web_search_unavailable');
+    const invited = explicit.length || webSearch ? explicit : defaultRoomResponders(members, COLLAB_ROOM_MAX_TARGETS);
+    const ids = invited.map(agent => agent.id);
     const createdAt = Date.now();
     messages.push({ id, authorId: author.id, authorName: author.name, text, createdAt, targetDeviceIds: ids,
       explicitTargetDeviceIds: targets, ...(webSearch && { webSearch }) });

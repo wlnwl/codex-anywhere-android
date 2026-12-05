@@ -95,3 +95,67 @@ test('the room combines typed and roster invitations, resolves ambiguous picks b
     }
   }
 });
+
+test('the room advertises direct replies for muse and dot without @ and submits explicit targets when @-mentioned', async () => {
+  const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>');
+  Object.defineProperty(document, 'oninput', { value: null, configurable: true });
+  const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true,
+    requestAnimationFrame: (callback: FrameRequestCallback) => callback(0) };
+  const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true });
+  const { createRoot } = await import('react-dom/client');
+  const { CollaborationRoom } = await import('../web/src/collaboration-room.js');
+  const root = createRoot(document.getElementById('root')!);
+  const routes = [
+    { id: 'api:botark-muse:1', name: 'Muse · muse · xjpvps', aliases: ['muse'], runtime: 'botark-muse', webSearch: false },
+    { id: 'api:botark-dot:1', name: 'Dot · one · xjpvps', aliases: ['dot'], runtime: 'botark-dot', webSearch: false },
+    { id: 'api:botark-dot:2', name: 'Dot · xjpvps', aliases: ['dot'], runtime: 'botark-dot', webSearch: false },
+    { id: 'api:botark-cue:1', name: 'Cue · cue · xjpvps', aliases: ['cue'], runtime: 'botark-cue', webSearch: false },
+    { id: 'codex', name: 'Codex', aliases: [], runtime: 'codex', webSearch: true },
+  ].map(route => ({ ...route, availability: '在线', online: true }));
+  const project: CollabProject = { id: 'proj', name: 'Proj', createdAt: 1, context: '', members: [], roomMessages: [], tasks: [] };
+  const writes: Record<string, unknown>[] = [];
+  try {
+    await act(async () => {
+      root.render(createElement(CollaborationRoom, {
+        project, agents: routes, busy: false, assign() {}, configure() {},
+        commit: async (_action, payload) => { writes.push(payload); return project; },
+      }));
+    });
+    const auto = document.querySelector('.room-targets-auto');
+    assert.ok(auto);
+    assert.match(auto.textContent!, /Muse · muse · xjpvps/);
+    assert.match(auto.textContent!, /Dot · one · xjpvps/);
+    assert.match(auto.textContent!, /Dot · xjpvps/);
+    assert.doesNotMatch(auto.textContent!, /Cue · cue · xjpvps/);
+    const directCount = [...document.querySelectorAll('.room-roster button')].filter(btn => btn.textContent?.includes('无需 @')).length;
+    assert.equal(directCount, 3);
+    const input = document.querySelector('textarea')!;
+    const send = document.querySelector<HTMLButtonElement>('button.room-send')!;
+    const search = document.querySelector<HTMLInputElement>('.room-search input')!;
+    const type = async (value: string) => { await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
+      input.selectionStart = input.selectionEnd = value.length;
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }); };
+    await type('Direct question without mention');
+    assert.equal(send.hasAttribute('disabled'), false);
+    assert.equal(search.hasAttribute('disabled'), true);
+    await act(async () => { document.querySelector('form')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].targetDeviceIds, []);
+
+    await type('@Codex please check');
+    assert.equal(document.querySelector('.room-targets-auto'), null);
+    assert.equal(search.hasAttribute('disabled'), false);
+    await act(async () => { document.querySelector('form')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[1].targetDeviceIds, ['codex']);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
