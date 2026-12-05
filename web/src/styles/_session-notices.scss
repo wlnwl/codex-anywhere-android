@@ -43,7 +43,7 @@
 .session-notice .notice-restore { padding: 0 12px; border: 0; background: transparent; color: $accent; font-weight: 600; }
 .notice-restore { @include interaction.hover(':not(:disabled)') { background: appearance.pair(rgba(10, 132, 255, .14), rgba(0, 122, 255, .1)); } }
 
-.new-session-overlay.archive-dialog-overlay { padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+.new-session-overlay.archive-dialog-overlay { padding: max(16px, env(safe-area-inset-top)) 16px max(16px, var(--app-safe-bottom, env(safe-area-inset-bottom))); }
 .new-session-dialog.archive-session-dialog { width: min(400px, 100%); max-height: calc(100dvh - 48px); border: 1px solid appearance.line(#303b50); border-radius: 20px; background: appearance.surface(#131a25); }
 .archive-session-dialog .new-session-dialog-head { display: flex; align-items: center; gap: 12px; padding: 20px 20px 0; border: 0; }
 .archive-session-dialog .new-session-dialog-head h2 { font-size: 17px; line-height: 1.4; }

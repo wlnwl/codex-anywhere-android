@@ -77,6 +77,14 @@ public class MainActivity extends Activity {
    root.setClipChildren(false);
    root.setFocusableInTouchMode(true);
    canvas.addView(root, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL));
+   if (Build.VERSION.SDK_INT >= 30) {
+     canvas.setOnApplyWindowInsetsListener((view, insets) -> {
+       android.graphics.Insets pad = insets.getInsets(
+           android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.ime() | android.view.WindowInsets.Type.displayCutout());
+       view.setPadding(pad.left, pad.top, pad.right, pad.bottom);
+       return android.view.WindowInsets.CONSUMED;
+     });
+   }
    setContentView(canvas);
 
    appTitle = text("", 19);
@@ -184,7 +192,12 @@ public class MainActivity extends Activity {
    sendButton = iconButton("发送消息", this::submit);
    sendButton.setEnabled(android.text.TextUtils.getTrimmedLength(draft.getText()) != 0);
    setSendPressFeedback();
-   draft.setOnFocusChangeListener((view, focused) -> styleComposer());
+   draft.setOnFocusChangeListener((view, focused) -> {
+     styleComposer();
+     if (focused && historyScroll != null && body.getHeight() - historyScroll.getScrollY() - historyScroll.getHeight() < dp(140)) {
+       historyScroll.post(() -> historyScroll.scrollTo(0, Math.max(0, body.getHeight() - historyScroll.getHeight())));
+     }
+   });
    draft.addTextChangedListener(new android.text.TextWatcher() {
      @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
      @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
@@ -981,6 +994,14 @@ public class MainActivity extends Activity {
    LinearLayout panel = new LinearLayout(this);
    panel.setOrientation(LinearLayout.VERTICAL);
    panel.setPaddingRelative(dp(16), dp(12), dp(16), dp(12));
+   if (Build.VERSION.SDK_INT >= 30) {
+     panel.setOnApplyWindowInsetsListener((view, insets) -> {
+       android.graphics.Insets pad = insets.getInsets(
+           android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.ime() | android.view.WindowInsets.Type.displayCutout());
+       view.setPaddingRelative(dp(16) + pad.left, dp(12) + pad.top, dp(16) + pad.right, dp(12) + pad.bottom);
+       return android.view.WindowInsets.CONSUMED;
+     });
+   }
    boolean rtl = getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
    int corner = dp(24);
    android.graphics.drawable.GradientDrawable panelSurface = surface(palette.sidebarSurface, 0);

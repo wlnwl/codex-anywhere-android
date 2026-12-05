@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -16,8 +17,11 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewPropertyAnimator;
+import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.PathInterpolator;
@@ -215,11 +219,14 @@ final class DialogUi {
         final Dialog dialog;
         final LinearLayout content;
         private final LinearLayout panel;
+        private final ScrollView scroller;
         private final View grabber;
         private final TextView error;
         private final LinearLayout footer;
         private final Button primary;
         private final Button secondary;
+        private ViewTreeObserver.OnGlobalLayoutListener keyboardWatcher;
+        private int lastVisibleHeight;
         private boolean primaryEnabled = true;
         private boolean busy;
         private String primaryTitle = "";
@@ -232,11 +239,9 @@ final class DialogUi {
             // A wrap-content panel grows with content and shrinks above the keyboard.
             panel = new LinearLayout(activity) {
                 @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                    Rect visible = new Rect();
-                    activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
                     int screenHeight = activity.getResources().getDisplayMetrics().heightPixels;
-                    int visibleHeight = visible.height() > 0 ? visible.height() : screenHeight;
-                    int cap = Math.max(dp(220), Math.min(screenHeight - dp(64), visibleHeight - dp(24)));
+                    int visibleHeight = visibleDialogHeight();
+                    int cap = Math.min(screenHeight - dp(48), Math.max(dp(120), visibleHeight - dp(20)));
                     int supplied = View.MeasureSpec.getSize(heightSpec);
                     if (View.MeasureSpec.getMode(heightSpec) != View.MeasureSpec.UNSPECIFIED && supplied > 0) {
                         cap = Math.min(cap, supplied);
@@ -305,7 +310,7 @@ final class DialogUi {
                 panel.addView(descriptionView, descriptionLayout);
             }
 
-            ScrollView scroller = new ScrollView(activity);
+            scroller = new ScrollView(activity);
             scroller.setFillViewport(false);
             scroller.setClipToPadding(false);
             scroller.setVerticalScrollBarEnabled(false);
@@ -379,6 +384,7 @@ final class DialogUi {
             panel.setScaleX(initialScale);
             panel.setScaleY(initialScale);
             dialog.show();
+            attachKeyboardWatcher();
             if (!animate) return;
             ViewPropertyAnimator entrance = panel.animate().alpha(1f)
                     .setDuration(compact ? 240 : 210)
@@ -388,8 +394,79 @@ final class DialogUi {
             entrance.start();
         }
 
+        private int visibleDialogHeight() {
+            Window window = dialog.getWindow();
+            View decor = window != null ? window.getDecorView() : null;
+            View source = decor != null && decor.isAttachedToWindow() ? decor : activity.getWindow().getDecorView();
+            Rect visible = new Rect();
+            source.getWindowVisibleDisplayFrame(visible);
+            int height = visible.height() > 0 ? visible.height() : activity.getResources().getDisplayMetrics().heightPixels;
+            if (Build.VERSION.SDK_INT >= 30 && source.isAttachedToWindow()) {
+                WindowInsets wi = source.getRootWindowInsets();
+                if (wi != null && source.getHeight() > 0) {
+                    Insets bars = wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
+                    int insetHeight = source.getHeight() - bars.top - bars.bottom;
+                    if (insetHeight > 0) height = Math.min(height, insetHeight);
+                }
+            }
+            return height;
+        }
+
+        private void revealFocusedField() {
+            View focused = dialog.getCurrentFocus();
+            if (focused == null) return;
+            ViewParent parent = focused.getParent();
+            boolean inScroller = false;
+            while (parent != null) {
+                if (parent == scroller) { inScroller = true; break; }
+                parent = parent.getParent();
+            }
+            if (!inScroller) return;
+            scroller.post(() -> {
+                Rect rect = new Rect(0, 0, focused.getWidth(), focused.getHeight());
+                focused.requestRectangleOnScreen(rect, false);
+            });
+        }
+
+        private void attachKeyboardWatcher() {
+            Window window = dialog.getWindow();
+            if (window == null) return;
+            View decor = window.getDecorView();
+            lastVisibleHeight = visibleDialogHeight();
+            if (keyboardWatcher != null) {
+                decor.getViewTreeObserver().removeOnGlobalLayoutListener(keyboardWatcher);
+            }
+            keyboardWatcher = () -> {
+                if (!dialog.isShowing()) {
+                    decor.getViewTreeObserver().removeOnGlobalLayoutListener(keyboardWatcher);
+                    keyboardWatcher = null;
+                    return;
+                }
+                int next = visibleDialogHeight();
+                if (next != lastVisibleHeight) {
+                    lastVisibleHeight = next;
+                    panel.requestLayout();
+                    revealFocusedField();
+                }
+            };
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(keyboardWatcher);
+            if (Build.VERSION.SDK_INT >= 30) {
+                decor.setOnApplyWindowInsetsListener((view, insets) -> {
+                    WindowInsets applied = view.onApplyWindowInsets(insets);
+                    panel.requestLayout();
+                    revealFocusedField();
+                    return applied;
+                });
+            }
+        }
+
         void dismiss() {
             panel.animate().cancel();
+            Window window = dialog.getWindow();
+            if (window != null && keyboardWatcher != null) {
+                window.getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(keyboardWatcher);
+                keyboardWatcher = null;
+            }
             dialog.dismiss();
         }
 
