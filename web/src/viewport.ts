@@ -25,16 +25,17 @@ export function isKeyboardInput(element: Element | null): element is HTMLElement
   return (element as HTMLElement).isContentEditable === true;
 }
 
-export function measureViewport(win: ViewportHost, doc: Document): ViewportMetrics {
+export function measureViewport(win: ViewportHost, doc: Document, baselineHeight = 0) {
   const root = doc.documentElement;
   const vv = win.visualViewport;
   const layoutHeight = Math.max(win.innerHeight || 0, root?.clientHeight || 0);
   const height = Math.max(200, Math.round(vv?.height ?? layoutHeight));
   const offsetTop = Math.max(0, Math.round(vv?.offsetTop ?? 0));
   const keyboardInset = Math.max(0, Math.round(layoutHeight - height - offsetTop));
+  const resizedDrop = Math.max(keyboardInset, baselineHeight > height ? baselineHeight - height : 0);
   const keyboardOpen = keyboardInset > KEYBOARD_THRESHOLD_PX ||
-    (isKeyboardInput(doc.activeElement) && layoutHeight - height > KEYBOARD_THRESHOLD_PX);
-  return { height, offsetTop, keyboardInset, keyboardOpen };
+    (isKeyboardInput(doc.activeElement) && resizedDrop > KEYBOARD_THRESHOLD_PX);
+  return { height, offsetTop, keyboardInset, keyboardOpen, layoutHeight };
 }
 
 function pinScrollLogsToBottom(doc: Document, delta: number) {
@@ -47,12 +48,21 @@ function pinScrollLogsToBottom(doc: Document, delta: number) {
 
 export function installViewportMetrics(win: ViewportHost = window, doc: Document = document) {
   let lastHeight = 0;
+  let baselineHeight = 0;
+  let lastWidth = 0;
   let timer: number | undefined;
 
   const sync = (focusFollowup = false) => {
     const root = doc.documentElement;
     if (!root) return;
-    const { height, offsetTop, keyboardInset, keyboardOpen } = measureViewport(win, doc);
+    const width = Math.round(root.clientWidth || 0);
+    if (width && width !== lastWidth) {
+      baselineHeight = 0;
+      lastWidth = width;
+    }
+    const editing = isKeyboardInput(doc.activeElement);
+    const { height, offsetTop, keyboardInset, keyboardOpen, layoutHeight } = measureViewport(win, doc, baselineHeight);
+    if (!editing || layoutHeight > baselineHeight) baselineHeight = layoutHeight;
     root.style.setProperty('--app-height', `${height}px`);
     root.style.setProperty('--app-offset-top', `${offsetTop}px`);
     root.style.setProperty('--keyboard-inset', `${keyboardInset}px`);

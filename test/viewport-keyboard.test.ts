@@ -82,15 +82,17 @@ test('installViewportMetrics tracks iOS and Android visualViewport height, offse
   assert.ok(scrolledIntoView >= 1);
 
   // Simulate Android Chrome interactive-widget=resizes-content (layout innerHeight also shrinks)
-  vv.height = 500;
+  vv.height = 460;
   vv.offsetTop = 0;
-  win.innerHeight = 500;
+  win.innerHeight = 460;
+  Object.defineProperty(root, 'clientHeight', { value: 460, configurable: true });
   for (const fn of vvListeners.get('resize') ?? []) fn();
   assert.equal(root.getAttribute('data-keyboard-open'), 'true');
 
   // Keyboard closes
   vv.height = 844;
   win.innerHeight = 844;
+  Object.defineProperty(root, 'clientHeight', { value: 844, configurable: true });
   Object.defineProperty(document, 'activeElement', { value: document.body, configurable: true });
   for (const fn of vvListeners.get('resize') ?? []) fn();
   assert.equal(root.hasAttribute('data-keyboard-open'), false);

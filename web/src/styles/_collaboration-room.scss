@@ -142,21 +142,40 @@
   .room-roster { max-height: 180px; }
   .room-history { padding: 12px 8px; flex: 1 1 0; min-height: 64px; }
   .room-response { margin-inline-start: 7px; padding-inline-start: 7px; }
-  .room-composer { margin: 0 7px 7px; }
+  .room-composer { margin: 0 7px 7px; padding: 8px 10px; }
+  .room-targets-auto { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .room-targets-auto > span { flex: none; }
+  .room-targets-auto::-webkit-scrollbar { display: none; }
   .workspace-page .room-composer textarea,
   .workspace-page .collab-section input:not([type=checkbox]),
   .workspace-page .collab-section textarea,
   .workspace-page .collab-section select { font-size: 16px; }
-  .workspace-page .room-composer textarea { max-height: min(120px, 26vh); }
+  .workspace-page .room-composer textarea { field-sizing: content; min-height: 40px; max-height: min(104px, 24vh); }
   .room-actions { gap: 7px; }
-  html[data-keyboard-open='true'] .workspace-head-inner { min-height: 44px; }
-  html[data-keyboard-open='true'] .workspace-page .collab-project-nav { margin-bottom: 6px; }
-  html[data-keyboard-open='true'] .workspace-tabs { margin: 4px 0 6px; }
-  html[data-keyboard-open='true'] .room-heading { padding: 6px 10px; }
-  html[data-keyboard-open='true'] .room-composer { margin: 0 6px 6px; padding: 8px 10px; }
-  html[data-keyboard-open='true'] .workspace-page .room-composer textarea { max-height: min(96px, 22vh); }
 }
-html[data-keyboard-open='true'] .workspace-page .room-composer textarea { max-height: min(112px, 24vh); }
+@media (max-width: 740px) and (max-height: 580px) {
+  .workspace-head-inner { min-height: 42px; }
+  .workspace-page .collab-body { padding-block: 6px; }
+  .workspace-page .collab-body:has(.project-room) .collab-project-nav { display: none; }
+  .workspace-tabs { margin: 0 0 6px; }
+  .workspace-page .workspace-tabs button { padding: 5px 2px; }
+  .room-heading { padding: 6px 10px; }
+  .room-composer { margin: 0 6px 6px; padding: 6px 8px; }
+  .workspace-page .room-composer textarea { height: 40px; min-height: 36px; max-height: min(84px, 20vh); }
+}
+html[data-keyboard-open='true'] .workspace-page {
+  @media (max-width: 740px) {
+    .workspace-head-inner { min-height: 42px; }
+    .collab-body { padding-block: 6px; }
+    .collab-body:has(.project-room) .collab-project-nav { display: none; }
+    .workspace-tabs { margin: 0 0 6px; }
+    .workspace-tabs button { padding: 5px 2px; }
+    .room-heading { padding: 6px 10px; }
+    .room-composer { margin: 0 6px 6px; padding: 6px 8px; }
+    .room-composer textarea { height: 40px; min-height: 36px; max-height: min(84px, 20vh); }
+  }
+  .room-composer textarea { max-height: min(112px, 24vh); }
+}
 
 
 .room-post .code-file-preview > pre { margin: 0; border: 0; border-radius: 0; }
